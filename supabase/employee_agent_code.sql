@@ -1,19 +1,27 @@
--- Mã Agent (NextX) cho nhân viên lập đơn — nguồn: "Mã nhân viên.xlsx" (Danh sách Agent).
+-- Mã Agent / mã nhân sự (NextX) cho nhân viên lập đơn — nguồn: "Mã nhân viên.xlsx" (Danh sách Agent).
 -- Chạy trong Supabase › SQL Editor. Chạy lại nhiều lần vẫn an toàn.
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS agent_code TEXT DEFAULT '';
 
-UPDATE employees SET agent_code = v.code
-FROM (VALUES
-  ('nguyễn thị hồng chúc',      'NS0074'),
-  ('nguyễn thị mộng cầm',       'NS4966'),
-  ('bùi hồng ni',               'NS1666'),
-  ('võ thị bích trâm',          'NS0443'),  -- file Agent ghi "Võ Thị Bích Trăm"
-  ('võ thị bích trăm',          'NS0443'),
-  ('huỳnh hồng nhung',          'NS0885'),
-  ('nguyễn trần nguyệt quế',    'NS0906'),
-  ('lê hải vân',                'NS1466')
-) AS v(name, code)
-WHERE lower(btrim(employees.name)) = v.name;
+-- Bảng đối chiếu từ file Agent: ưu tiên khớp theo SĐT (9 số cuối), nếu không có thì khớp theo họ tên.
+WITH src(code, name, phone) AS (VALUES
+  ('NS0074', 'nguyễn thị hồng chúc',   '0908937512'),
+  ('NS4966', 'nguyễn thị mộng cầm',    '0352801528'),
+  ('NS1666', 'bùi hồng ni',            '0774833266'),
+  ('NS0443', 'võ thị bích trăm',       '0334919882'),  -- file Agent ghi "Trăm"; trong app có thể là "Trâm"
+  ('NS0443', 'võ thị bích trâm',       '0334919882'),
+  ('NS0885', 'huỳnh hồng nhung',       ''),
+  ('NS0906', 'nguyễn trần nguyệt quế', '0778131423'),
+  ('NS1466', 'lê hải vân',             '0379537696')
+),
+hit AS (
+  SELECT DISTINCT ON (e.id) e.id, s.code
+  FROM employees e
+  JOIN src s ON
+       (s.phone <> '' AND right(regexp_replace(coalesce(e.phone, ''), '\D', '', 'g'), 9) = right(s.phone, 9))
+    OR lower(btrim(e.name)) = s.name
+  ORDER BY e.id, (s.phone <> '' AND right(regexp_replace(coalesce(e.phone, ''), '\D', '', 'g'), 9) = right(s.phone, 9)) DESC
+)
+UPDATE employees SET agent_code = hit.code FROM hit WHERE employees.id = hit.id;
 
--- Kiểm tra: nhân viên nào vẫn chưa có mã Agent (cần nhập tay trong app › Nhân viên)
-SELECT name, role, agent_code FROM employees ORDER BY (agent_code IS NULL OR agent_code = ''), name;
+-- Kiểm tra: nhân viên nào vẫn chưa có mã (cần nhập tay trong app › Nhân viên)
+SELECT name, phone, role, agent_code FROM employees ORDER BY (agent_code IS NULL OR agent_code = ''), name;

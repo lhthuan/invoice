@@ -1733,6 +1733,8 @@ function selectNotice(idx) {
 /* ══ EMPLOYEES ══ */
 let employees = [];
 let selectedEmployee = '';
+const empCode = e => String(e?.agent_code || '').trim();
+const empLabel = e => e ? e.name + (empCode(e) ? ' (' + empCode(e) + ')' : '') : '';
 
 async function loadEmployees() {
   const sb = getSb();
@@ -1748,7 +1750,7 @@ function renderEmployeeDropdown() {
   const sel = document.getElementById('empSelect');
   const cur = sel.value;
   sel.innerHTML = '<option value="">— Chọn nhân viên —</option>' +
-    employees.map(e => `<option value="${e.id}">${e.name}${e.role ? ' · ' + e.role : ''}</option>`).join('');
+    employees.map(e => `<option value="${e.id}">${empLabel(e)}${e.role ? ' · ' + e.role : ''}</option>`).join('');
   if (cur && employees.find(e => e.id === cur)) { sel.value = cur; }
   else {
     const lastEmp = localStorage.getItem('tsp_last_emp');
@@ -2800,7 +2802,7 @@ async function renderSavedModal() {
   if (sel) {
     const cur = sel.value;
     sel.innerHTML = '<option value="">Tất cả nhân viên</option>' +
-      employees.map(e=>`<option value="${e.id}">${e.name.replace(/</g,'&lt;')}</option>`).join('');
+      employees.map(e=>`<option value="${e.id}">${empLabel(e).replace(/</g,'&lt;')}</option>`).join('');
     if (cur) sel.value = cur;
   }
 }
@@ -2866,7 +2868,7 @@ function _renderSavedList(list, elId, maxItems){
   const items = maxItems ? list.slice(0,maxItems) : list;
   el.innerHTML = items.map((o,i) => {
     const emp = employees.find(e => e.id === o.created_by);
-    const empTag = emp ? `<span style="background:var(--green-light);color:var(--green);padding:1px 6px;border-radius:20px;font-size:10px;font-weight:700;white-space:nowrap">👤 ${emp.name.replace(/</g,'&lt;')}</span>` : '';
+    const empTag = emp ? `<span style="background:var(--green-light);color:var(--green);padding:1px 6px;border-radius:20px;font-size:10px;font-weight:700;white-space:nowrap">👤 ${emp.name.replace(/</g,'&lt;')}${empCode(emp) ? ' · ' + empCode(emp) : ''}</span>` : '';
     const st = ORDER_STATUS_FLOW?.find(s=>s.key===(o.status||'quoted'));
     const stTag = st ? `<span class="sbadge ${st.cls}" style="font-size:9.5px">${st.icon} ${st.label}</span>` : '';
     return `
@@ -2911,7 +2913,7 @@ async function filterSavedList(q){
     } else {
       const PAGE=1000;
       const safe = kw.replace(/[,()*%\\"']/g,' ').trim();
-      const empIds = employees.filter(e=>(e.name||'').toLowerCase().includes(kw)).map(e=>e.id);
+      const empIds = employees.filter(e=>(e.name||'').toLowerCase().includes(kw)||empCode(e).toLowerCase().includes(kw)).map(e=>e.id);
       const fetchAll = async (useOr) => {
         const rows=[];
         for(let from=0;;from+=PAGE){
@@ -2944,7 +2946,7 @@ async function filterSavedList(q){
   }
   if(seq!==window._savedFilterSeq) return; // có lần tìm mới hơn, bỏ kết quả cũ
   let filtered=list;
-  if(kw) filtered=filtered.filter(o=>{const f=o.form||{};const emp=employees.find(e=>e.id===o.created_by);return(o.id||'').toLowerCase().includes(kw)||(o.name||'').toLowerCase().includes(kw)||(f.receiverName||'').toLowerCase().includes(kw)||(f.senderName||'').toLowerCase().includes(kw)||(f.receiverPhone||'').toLowerCase().includes(kw)||(f.senderPhone||'').toLowerCase().includes(kw)||((emp?.name||'').toLowerCase()).includes(kw);});
+  if(kw) filtered=filtered.filter(o=>{const f=o.form||{};const emp=employees.find(e=>e.id===o.created_by);return(o.id||'').toLowerCase().includes(kw)||(o.name||'').toLowerCase().includes(kw)||(f.receiverName||'').toLowerCase().includes(kw)||(f.senderName||'').toLowerCase().includes(kw)||(f.receiverPhone||'').toLowerCase().includes(kw)||(f.senderPhone||'').toLowerCase().includes(kw)||((emp?.name||'').toLowerCase()).includes(kw)||empCode(emp).toLowerCase().includes(kw);});
   if(dateFrom) filtered=filtered.filter(o=>{const d=o.createdAt||o.savedAt;return d&&d>=dateFrom;});
   if(dateTo)   filtered=filtered.filter(o=>{const d=o.createdAt||o.savedAt;return d&&d.slice(0,10)<=dateTo;});
   if(creator)  filtered=filtered.filter(o=>o.created_by===creator);
@@ -3660,6 +3662,7 @@ function exportFilteredOrdersExcel() {
       'Địa chỉ': f.address || '',
       'Tổng tiền': o.total || 0,
       'Trạng thái': s?.label || '',
+      'Mã NV': empCode(emp),
       'Nhân viên': emp?.name || '',
       'Ngày tạo': (o.createdAt||o.savedAt) ? fmtDateTime(new Date(o.createdAt||o.savedAt)) : ''
     };
@@ -3688,7 +3691,7 @@ async function loadTrackOrders() {
   if (sel) {
     const cur = sel.value;
     sel.innerHTML = '<option value="">Tất cả NV</option>' +
-      employees.map(e=>`<option value="${e.id}">${e.name.replace(/</g,'&lt;')}</option>`).join('');
+      employees.map(e=>`<option value="${e.id}">${empLabel(e).replace(/</g,'&lt;')}</option>`).join('');
     if (cur) sel.value = cur;
   }
   filterTrackOrders();
@@ -3728,7 +3731,7 @@ function renderTrackList(list) {
     const disp = (f.receiverName||o.name||o.id).replace(/</g,'&lt;');
     const isActive = o.id === orderId;
     const emp = employees.find(e=>e.id===o.created_by);
-    const empShort = emp ? emp.name.trim().split(/\s+/).slice(-2).join(' ') : '';
+    const empShort = emp ? emp.name.trim().split(/\s+/).slice(-2).join(' ') + (empCode(emp) ? ' · ' + empCode(emp) : '') : '';
     const empTag = empShort ? `<span style="font-size:10px;color:var(--text-3);white-space:nowrap">${empShort.replace(/</g,'&lt;')}</span>` : '';
     return `<div class="track-order-item ${isActive?'trk-active':''}" onclick="loadTrackOrder(${i})">
       <div class="track-item-id">${o.id}</div>
@@ -3757,7 +3760,7 @@ function loadTrackOrder(i) {
 function exportOrdersExcel() {
   const list = (window._trackOrdersFiltered||[]).length ? window._trackOrdersFiltered : _trackOrders;
   if (!list.length) { toast('Không có đơn để xuất', 'error'); return; }
-  const rows = [['Mã đơn','Tên đơn','Ngày lập','Người đặt','SĐT người đặt','Người nhận','SĐT người nhận','Địa chỉ','Thanh toán','Tổng tiền','Giảm TT','Giảm Voucher','Điểm Care','Phí VC','Trạng thái','Mã ERP','Nhà thuốc','Nhà vận chuyển','Mã vận đơn','Nhân viên','Ngày giao','Ghi chú']];
+  const rows = [['Mã đơn','Tên đơn','Ngày lập','Người đặt','SĐT người đặt','Người nhận','SĐT người nhận','Địa chỉ','Thanh toán','Tổng tiền','Giảm TT','Giảm Voucher','Điểm Care','Phí VC','Trạng thái','Mã ERP','Nhà thuốc','Nhà vận chuyển','Mã vận đơn','Mã NV','Nhân viên','Ngày giao','Ghi chú']];
   list.forEach(o => {
     const f = o.form||{};
     const s = ORDER_STATUS_FLOW.find(x=>x.key===(o.status||'quoted'));
@@ -3773,13 +3776,13 @@ function exportOrdersExcel() {
       o.total||0, f.discountDirect||0, f.discountVoucher||0, f.carePointPay||0, f.shipFee||0,
       s?.label||'', o.erp_code||'',
       ph?.name||'', sp?.name||'', o.tracking_code||'',
-      emp?.name||'',
+      empCode(emp), emp?.name||'',
       f.deliveryDate?new Date(f.deliveryDate+'T00:00:00').toLocaleDateString('vi-VN'):'',
       f.orderNote||''
     ]);
   });
   const ws = XLSX.utils.aoa_to_sheet(rows);
-  ws['!cols'] = [{wch:14},{wch:28},{wch:12},{wch:20},{wch:14},{wch:20},{wch:14},{wch:38},{wch:14},{wch:12},{wch:10},{wch:10},{wch:10},{wch:10},{wch:20},{wch:14},{wch:22},{wch:18},{wch:14},{wch:18},{wch:12},{wch:28}];
+  ws['!cols'] = [{wch:14},{wch:28},{wch:12},{wch:20},{wch:14},{wch:20},{wch:14},{wch:38},{wch:14},{wch:12},{wch:10},{wch:10},{wch:10},{wch:10},{wch:20},{wch:14},{wch:22},{wch:18},{wch:14},{wch:10},{wch:18},{wch:12},{wch:28}];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Đơn hàng');
   XLSX.writeFile(wb, `tsp-don-hang-${new Date().toISOString().slice(0,10)}.xlsx`);
