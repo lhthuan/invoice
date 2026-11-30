@@ -1,0 +1,1082 @@
+
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Trung Sơn Pharma - Product Viewer</title>
+
+<style>
+:root {
+    --primary: #087c50;
+    --primary-light: #eaf6f0;
+    --danger: #dc3545;
+    --text: #263238;
+    --muted: #777;
+    --border: #e5e7eb;
+    --bg: #f4f6f8;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: Arial, Helvetica, sans-serif;
+}
+
+/* HEADER */
+header {
+    background: var(--primary);
+    color: white;
+    padding: 17px 5%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.brand {
+    font-size: 21px;
+    font-weight: bold;
+    letter-spacing: .5px;
+}
+
+.header-label {
+    font-size: 12px;
+    opacity: .85;
+}
+
+/* MAIN */
+main {
+    max-width: 1150px;
+    margin: 28px auto;
+    padding: 0 16px;
+}
+
+/* SEARCH */
+.search-box {
+    background: white;
+    border-radius: 12px;
+    padding: 24px;
+    box-shadow: 0 2px 12px #00000008;
+}
+
+.search-box h2 {
+    font-size: 19px;
+    margin: 0 0 17px;
+}
+
+.search-row {
+    display: flex;
+    gap: 10px;
+}
+
+.search-row input {
+    flex: 1;
+    min-width: 0;
+    padding: 14px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 16px;
+    outline: none;
+}
+
+.search-row input:focus {
+    border-color: var(--primary);
+}
+
+button {
+    cursor: pointer;
+    border: none;
+    border-radius: 8px;
+    font-weight: bold;
+    transition: .2s;
+}
+
+button:disabled {
+    opacity: .6;
+    cursor: wait;
+}
+
+.search-btn {
+    background: var(--primary);
+    color: white;
+    padding: 0 25px;
+}
+
+.search-btn:hover {
+    background: #066640;
+}
+
+.status {
+    margin-top: 13px;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.status.success {
+    color: var(--primary);
+}
+
+.status.error {
+    color: var(--danger);
+}
+
+/* LOADING */
+.loading {
+    display: none;
+    align-items: center;
+    gap: 10px;
+    margin-top: 18px;
+    color: var(--primary);
+    font-size: 14px;
+}
+
+.spinner {
+    width: 19px;
+    height: 19px;
+    border: 3px solid #dceee5;
+    border-top-color: var(--primary);
+    border-radius: 50%;
+    animation: spin .7s linear infinite;
+}
+
+@keyframes spin {
+    to { transform: rotate(360deg); }
+}
+
+/* PRODUCT */
+.product {
+    display: none;
+    margin-top: 22px;
+    background: white;
+    border-radius: 12px;
+    padding: 28px;
+    grid-template-columns: 1fr 1fr;
+    gap: 35px;
+    box-shadow: 0 2px 12px #00000008;
+}
+
+.image-box {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    min-height: 350px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: white;
+}
+
+.image-box img {
+    max-width: 100%;
+    max-height: 450px;
+    object-fit: contain;
+}
+
+.no-image {
+    color: #aaa;
+    text-align: center;
+    font-size: 14px;
+}
+
+.product-info {
+    padding: 5px 0;
+}
+
+.sku {
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.product-name {
+    font-size: 25px;
+    line-height: 1.4;
+    margin: 12px 0;
+}
+
+.stock {
+    font-size: 14px;
+    color: var(--primary);
+}
+
+.price {
+    font-size: 31px;
+    color: #e53935;
+    font-weight: bold;
+    margin: 22px 0;
+}
+
+.old-price {
+    color: #999;
+    text-decoration: line-through;
+    font-size: 15px;
+    margin-left: 8px;
+    font-weight: normal;
+}
+
+.product-description {
+    font-size: 14px;
+    color: #666;
+    line-height: 1.8;
+    overflow-wrap: anywhere;
+}
+
+.product-description img {
+    max-width: 100%;
+    height: auto;
+}
+
+/* QUANTITY */
+.quantity {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 25px 0;
+    font-size: 14px;
+}
+
+.quantity button {
+    width: 36px;
+    height: 36px;
+    border: 1px solid var(--border);
+    background: white;
+    font-size: 18px;
+}
+
+.quantity input {
+    width: 55px;
+    height: 36px;
+    border: 1px solid var(--border);
+    text-align: center;
+    border-radius: 5px;
+}
+
+/* ACTIONS */
+.actions {
+    display: flex;
+    gap: 10px;
+}
+
+.buy-btn {
+    flex: 1;
+    padding: 15px;
+    background: var(--primary);
+    color: white;
+}
+
+.cart-btn {
+    padding: 15px;
+    background: var(--primary-light);
+    color: var(--primary);
+}
+
+/* DETAILS */
+.details {
+    display: none;
+    margin-top: 20px;
+    padding: 28px;
+    background: white;
+    border-radius: 12px;
+    line-height: 1.8;
+    overflow-wrap: anywhere;
+}
+
+.details h2 {
+    color: var(--primary);
+    font-size: 20px;
+    margin-top: 0;
+}
+
+.details img {
+    max-width: 100%;
+    height: auto;
+}
+
+.details table {
+    max-width: 100%;
+    border-collapse: collapse;
+}
+
+.details td,
+.details th {
+    border: 1px solid var(--border);
+    padding: 8px;
+}
+
+/* RAW DATA */
+.raw-section {
+    margin-top: 20px;
+    background: white;
+    border-radius: 12px;
+    padding: 20px;
+}
+
+.raw-toggle {
+    background: #eef1f4;
+    padding: 10px 15px;
+    color: #444;
+}
+
+.raw-content {
+    display: none;
+    margin-top: 15px;
+}
+
+.raw-content pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    background: #20252b;
+    color: #d7e4dc;
+    padding: 18px;
+    border-radius: 8px;
+    font-size: 12px;
+    max-height: 500px;
+    overflow: auto;
+}
+
+.html-preview {
+    display: none;
+    width: 100%;
+    height: 850px;
+    margin-top: 20px;
+    border: 1px solid var(--border);
+    background: white;
+    border-radius: 12px;
+}
+
+footer {
+    text-align: center;
+    padding: 30px;
+    color: #999;
+    font-size: 12px;
+}
+
+@media(max-width: 700px) {
+    header {
+        padding: 15px;
+    }
+
+    .header-label {
+        display: none;
+    }
+
+    main {
+        margin: 15px auto;
+    }
+
+    .search-box {
+        padding: 18px;
+    }
+
+    .search-row {
+        flex-direction: column;
+    }
+
+    .search-btn {
+        padding: 14px;
+    }
+
+    .product {
+        grid-template-columns: 1fr;
+        padding: 16px;
+        gap: 20px;
+    }
+
+    .image-box {
+        min-height: 260px;
+    }
+
+    .product-name {
+        font-size: 21px;
+    }
+
+    .price {
+        font-size: 27px;
+    }
+
+    .details {
+        padding: 18px;
+    }
+}
+</style>
+</head>
+
+<body>
+
+<header>
+    <div class="brand">TRUNG SƠN PHARMA</div>
+    <div class="header-label">PRODUCT DATA VIEWER</div>
+</header>
+
+<main>
+
+    <!-- SEARCH -->
+    <section class="search-box">
+
+        <h2>Tra cứu thông tin sản phẩm</h2>
+
+        <div class="search-row">
+
+            <input
+                type="text"
+                id="skuInput"
+                placeholder="Nhập mã SKU..."
+                value="921765"
+                autocomplete="off"
+            >
+
+            <button
+                class="search-btn"
+                id="searchBtn"
+                onclick="loadProduct()"
+            >
+                LẤY DỮ LIỆU
+            </button>
+
+        </div>
+
+        <div id="status" class="status">
+            Nhập SKU và nhấn Lấy dữ liệu để bắt đầu.
+        </div>
+
+        <div id="loading" class="loading">
+            <div class="spinner"></div>
+            Đang kết nối và tải dữ liệu sản phẩm...
+        </div>
+
+    </section>
+
+
+    <!-- PRODUCT -->
+    <section id="product" class="product">
+
+        <div class="image-box" id="imageBox">
+            <div class="no-image">Chưa có hình ảnh sản phẩm</div>
+        </div>
+
+        <div class="product-info">
+
+            <div class="sku" id="productSku"></div>
+
+            <h1 class="product-name" id="productName"></h1>
+
+            <div class="stock" id="productStock"></div>
+
+            <div class="price" id="productPrice"></div>
+
+            <div
+                class="product-description"
+                id="productDescription"
+            ></div>
+
+            <div class="quantity">
+
+                <span>Số lượng:</span>
+
+                <button onclick="changeQuantity(-1)">−</button>
+
+                <input
+                    type="number"
+                    id="quantity"
+                    value="1"
+                    min="1"
+                    max="10"
+                >
+
+                <button onclick="changeQuantity(1)">+</button>
+
+            </div>
+
+            <div class="actions">
+
+                <button
+                    class="buy-btn"
+                    onclick="demoAction('MUA NGAY')"
+                >
+                    MUA NGAY
+                </button>
+
+                <button
+                    class="cart-btn"
+                    onclick="demoAction('THÊM VÀO GIỎ')"
+                >
+                    THÊM VÀO GIỎ
+                </button>
+
+            </div>
+
+        </div>
+
+    </section>
+
+
+    <!-- DETAILS -->
+    <section id="details" class="details">
+
+        <h2>Thông tin chi tiết sản phẩm</h2>
+
+        <div id="productDetails"></div>
+
+    </section>
+
+
+    <!-- HTML RESPONSE -->
+    <iframe
+        id="htmlPreview"
+        class="html-preview"
+        sandbox=""
+        title="API HTML Preview"
+    ></iframe>
+
+
+    <!-- RAW API -->
+    <section class="raw-section">
+
+        <button class="raw-toggle" onclick="toggleRaw()">
+            XEM DỮ LIỆU API GỐC ▼
+        </button>
+
+        <div id="rawContent" class="raw-content">
+            <pre id="rawData">Chưa có dữ liệu.</pre>
+        </div>
+
+    </section>
+
+</main>
+
+<footer>
+    TRUNG SƠN PHARMA · PRODUCT DATA VIEWER
+</footer>
+
+
+<script>
+
+/* ======================================
+   CONFIGURATION
+====================================== */
+
+// Node.js local proxy
+const API = "/api/product";
+
+// Số lượng tối đa mặc định
+const MAX_QUANTITY = 10;
+
+
+// ======================================
+// HELPERS
+// ======================================
+
+const $ = id => document.getElementById(id);
+
+
+function escapeHTML(value) {
+
+    return String(value ?? "").replace(/[&<>"']/g, char => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+    })[char]);
+
+}
+
+
+function formatPrice(value) {
+
+    if (value === undefined || value === null || value === "") {
+        return "";
+    }
+
+    if (typeof value === "string" && /[₫đ$]/.test(value)) {
+        return value;
+    }
+
+    const number = Number(
+        String(value).replace(/[^\d.-]/g, "")
+    );
+
+    if (!Number.isFinite(number)) {
+        return String(value);
+    }
+
+    return number.toLocaleString("vi-VN") + "đ";
+
+}
+
+
+// Tìm dữ liệu trong JSON lồng nhau
+function findValue(data, keys) {
+
+    if (!data || typeof data !== "object") {
+        return undefined;
+    }
+
+    // Ưu tiên các trường được khai báo
+    for (const key of keys) {
+
+        for (const [name, value] of Object.entries(data)) {
+
+            if (
+                name.toLowerCase() === key.toLowerCase() &&
+                value !== null &&
+                value !== undefined &&
+                value !== ""
+            ) {
+                return value;
+            }
+
+        }
+
+    }
+
+    // Tìm tiếp trong các object con
+    for (const value of Object.values(data)) {
+
+        if (value && typeof value === "object") {
+
+            const result = findValue(value, keys);
+
+            if (result !== undefined) {
+                return result;
+            }
+
+        }
+
+    }
+
+    return undefined;
+
+}
+
+
+// Tìm hình ảnh sản phẩm
+function findImage(data) {
+
+    const image = findValue(data, [
+        "image_url",
+        "main_image",
+        "product_image",
+        "image_path",
+        "detailed_image",
+        "thumbnail",
+        "image"
+    ]);
+
+    if (typeof image === "string") {
+        return image;
+    }
+
+    if (image && typeof image === "object") {
+        return image.url || image.src || image.image_path || "";
+    }
+
+    return "";
+
+}
+
+
+// Hiển thị nội dung HTML mô tả
+function renderDescription(element, content) {
+
+    if (!content) {
+        element.textContent = "Chưa có mô tả sản phẩm.";
+        return;
+    }
+
+    if (typeof content !== "string") {
+        element.textContent = JSON.stringify(content);
+        return;
+    }
+
+    // Nếu là HTML thì loại bỏ các thành phần nguy hiểm
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(content, "text/html");
+
+    doc.querySelectorAll(
+        "script, iframe, object, embed, form, base"
+    ).forEach(el => el.remove());
+
+    doc.querySelectorAll("*").forEach(el => {
+
+        [...el.attributes].forEach(attr => {
+
+            const name = attr.name.toLowerCase();
+            const value = attr.value.trim().toLowerCase();
+
+            if (
+                name.startsWith("on") ||
+                ((name === "href" || name === "src") &&
+                value.startsWith("javascript:"))
+            ) {
+                el.removeAttribute(attr.name);
+            }
+
+        });
+
+    });
+
+    element.innerHTML = doc.body.innerHTML;
+
+}
+
+
+// ======================================
+// RENDER PRODUCT
+// ======================================
+
+function renderProduct(data, sku) {
+
+    // Nhận diện các trường dữ liệu
+    const name = findValue(data, [
+        "product",
+        "product_name",
+        "name",
+        "title"
+    ]);
+
+    const price = findValue(data, [
+        "price",
+        "base_price",
+        "list_price",
+        "product_price",
+        "display_price"
+    ]);
+
+    const oldPrice = findValue(data, [
+        "list_price",
+        "original_price",
+        "old_price"
+    ]);
+
+    const stock = findValue(data, [
+        "amount",
+        "quantity",
+        "stock",
+        "inventory"
+    ]);
+
+    const description = findValue(data, [
+        "full_description",
+        "description",
+        "short_description"
+    ]);
+
+    const image = findImage(data);
+
+
+    // SKU
+    $("productSku").textContent = "SKU: " + sku;
+
+
+    // NAME
+    $("productName").textContent =
+        name || "Sản phẩm SKU " + sku;
+
+
+    // PRICE
+    $("productPrice").innerHTML =
+        escapeHTML(formatPrice(price) || "Liên hệ") +
+        (
+            oldPrice && oldPrice !== price
+                ? '<span class="old-price">' +
+                    escapeHTML(formatPrice(oldPrice)) +
+                  '</span>'
+                : ""
+        );
+
+
+    // STOCK
+    $("productStock").textContent =
+        stock !== undefined
+            ? "● Tồn kho: " + stock
+            : "● Đã tải thông tin sản phẩm";
+
+
+    // IMAGE
+    const imageBox = $("imageBox");
+
+    imageBox.innerHTML = "";
+
+    if (image) {
+
+        const img = document.createElement("img");
+
+        try {
+            img.src = new URL(image, location.origin).href;
+            img.alt = name || "Product image";
+        } catch {
+            img.alt = "Product image";
+        }
+
+        img.onerror = () => {
+            imageBox.innerHTML =
+                '<div class="no-image">Không tải được hình ảnh</div>';
+        };
+
+        imageBox.appendChild(img);
+
+    } else {
+
+        imageBox.innerHTML =
+            '<div class="no-image">Chưa có hình ảnh sản phẩm</div>';
+
+    }
+
+
+    // DESCRIPTION
+    renderDescription(
+        $("productDescription"),
+        description
+    );
+
+
+    // DETAILS
+    const details = findValue(data, [
+        "full_description",
+        "description",
+        "product_details"
+    ]);
+
+    renderDescription(
+        $("productDetails"),
+        details
+    );
+
+
+    // SHOW
+    $("product").style.display = "grid";
+    $("details").style.display = "block";
+    $("htmlPreview").style.display = "none";
+
+}
+
+
+// ======================================
+// API REQUEST
+// ======================================
+
+async function loadProduct() {
+
+    const sku = $("skuInput").value.trim();
+
+    if (!sku) {
+
+        setStatus("Vui lòng nhập mã SKU.", "error");
+
+        $("skuInput").focus();
+
+        return;
+
+    }
+
+    if (!/^\d+$/.test(sku)) {
+
+        setStatus("SKU chỉ được chứa chữ số.", "error");
+
+        return;
+
+    }
+
+
+    // Loading state
+    const btn = $("searchBtn");
+
+    btn.disabled = true;
+
+    btn.textContent = "ĐANG TẢI...";
+
+    $("loading").style.display = "flex";
+
+    $("product").style.display = "none";
+
+    $("details").style.display = "none";
+
+    $("htmlPreview").style.display = "none";
+
+    $("rawData").textContent = "Đang tải dữ liệu...";
+
+
+    setStatus("Đang kết nối API Trung Sơn...", "");
+
+
+    try {
+
+        // Gọi local Node.js proxy
+        const url = API + "?sku=" + encodeURIComponent(sku);
+
+        const response = await fetch(url, {
+            method: "GET",
+            headers: {
+                "Accept": "application/json, text/html, */*"
+            }
+        });
+
+
+        const text = await response.text();
+
+        $("rawData").textContent = text;
+
+
+        if (!response.ok) {
+
+            throw new Error(
+                "HTTP " + response.status + ": " + text.slice(0, 300)
+            );
+
+        }
+
+
+        // Thử parse JSON
+        let data;
+
+        try {
+
+            data = JSON.parse(text);
+
+        } catch {
+
+            // Nếu API trả về HTML
+            if (/^\s*(<!doctype|<html|<div|<section)/i.test(text)) {
+
+                $("htmlPreview").srcdoc = text;
+
+                $("htmlPreview").style.display = "block";
+
+                $("rawContent").style.display = "block";
+
+                setStatus(
+                    "API trả về HTML thành công.",
+                    "success"
+                );
+
+                return;
+
+            }
+
+            throw new Error("Dữ liệu trả về không phải JSON hợp lệ.");
+
+        }
+
+
+        // Kiểm tra lỗi API
+        if (data && (data.error || data.errors)) {
+
+            throw new Error(
+                typeof data.error === "string"
+                    ? data.error
+                    : JSON.stringify(data.error || data.errors)
+            );
+
+        }
+
+
+        // Render sản phẩm
+        renderProduct(data, sku);
+
+
+        setStatus(
+            "Tải dữ liệu thành công · SKU " + sku,
+            "success"
+        );
+
+
+    } catch (error) {
+
+        console.error("Product API Error:", error);
+
+        setStatus(
+            "Lỗi: " + error.message,
+            "error"
+        );
+
+    } finally {
+
+        btn.disabled = false;
+
+        btn.textContent = "LẤY DỮ LIỆU";
+
+        $("loading").style.display = "none";
+
+    }
+
+}
+
+
+// ======================================
+// UI FUNCTIONS
+// ======================================
+
+function setStatus(message, type) {
+
+    const status = $("status");
+
+    status.textContent = message;
+
+    status.className = "status " + type;
+
+}
+
+
+function changeQuantity(amount) {
+
+    const input = $("quantity");
+
+    let value = Number(input.value) || 1;
+
+    value += amount;
+
+    input.value = Math.max(
+        1,
+        Math.min(MAX_QUANTITY, value)
+    );
+
+}
+
+
+function toggleRaw() {
+
+    const content = $("rawContent");
+
+    content.style.display =
+        content.style.display === "block"
+            ? "none"
+            : "block";
+
+}
+
+
+function demoAction(action) {
+
+    alert(
+        action + "\n\nĐây là giao diện xem sản phẩm demo. " +
+        "Chưa kết nối chức năng đặt hàng."
+    );
+
+}
+
+
+// Enter để tìm SKU
+$("skuInput").addEventListener("keydown", event => {
+
+    if (event.key === "Enter") {
+        loadProduct();
+    }
+
+});
+
+
+// Tự động tải SKU mặc định khi mở trang
+// Bỏ comment dòng dưới nếu muốn tự động tải SKU 921765
+
+// window.addEventListener("load", loadProduct);
+
+</script>
+
+</body>
+</html>
