@@ -3444,6 +3444,11 @@ function _nextxInfo() { return _currentOrderStatus.status_timestamps?._nextx || 
 
 const _NEXTX_PAY = { 'Tiền mặt':'CASH', 'Chuyển khoản':'BANK_TRANSFER', 'QR Pay':'BANK_TRANSFER', 'Quẹt thẻ':'CARD_POS', 'Thu hộ (COD)':'CASH' };
 
+// Đơn vị tính trên báo giá có dấu ("hộp"); NextX/ERP dùng mã không dấu, viết hoa ("HOP")
+function _nextxUnitCode(u) {
+  return String(u).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+}
+
 function buildNextxPayload() {
   const snap = getSnapshot(), f = snap.form;
   const noSku = snap.cart.filter(p => !(p.sku||'').trim());
@@ -3469,7 +3474,7 @@ function buildNextxPayload() {
     customer: { fullName, phone },
     items: snap.cart.map(p => {
       const it = { sku: p.sku.trim(), quantity: p.qty, unitPrice: p.promo ? 0 : p.price };
-      if (p.unit) it.unitCode = p.unit;
+      if (p.unit) it.unitCode = _nextxUnitCode(p.unit);
       if (p.promo) it.note = 'Hàng tặng / khuyến mại';
       return it;
     }),
