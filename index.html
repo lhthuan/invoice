@@ -1270,6 +1270,7 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS pharmacy_id UUID REFERENCES pharmaci
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_code TEXT DEFAULT '';
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_provider_id UUID REFERENCES shipping_providers(id) ON DELETE SET NULL;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS status_timestamps JSONB DEFAULT '{}';
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS agent_code TEXT DEFAULT '';
 -- Bảng tồn kho theo chi nhánh (dùng bởi Tra cứu tồn kho)
 CREATE TABLE IF NOT EXISTS stock_by_branch (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1368,9 +1369,13 @@ CREATE POLICY "anon_select" ON branches FOR SELECT TO anon USING (true);</pre>
             <div class="field-label">Số điện thoại</div>
             <input type="text" id="empPhone" placeholder="09xx...">
           </div>
-          <div class="field" style="grid-column:1/-1">
+          <div class="field">
             <div class="field-label">Chức vụ</div>
             <input type="text" id="empRole" placeholder="Dược sĩ, Nhân viên bán hàng...">
+          </div>
+          <div class="field">
+            <div class="field-label">Mã Agent (NextX)</div>
+            <input type="text" id="empAgent" placeholder="NS0000" style="font-family:var(--mono);text-transform:uppercase">
           </div>
         </div>
         <div style="display:flex;gap:7px;margin-top:10px">
@@ -1758,7 +1763,7 @@ function renderEmpList() {
     <div class="emp-item">
       <div class="emp-item-info">
         <div class="emp-item-name">${e.name.replace(/</g,'&lt;')}</div>
-        <div class="emp-item-meta">${e.role || 'Nhân viên'}${e.phone ? ' · ' + e.phone : ''}</div>
+        <div class="emp-item-meta">${e.agent_code ? '<b style="font-family:var(--mono)">'+String(e.agent_code).replace(/</g,'&lt;')+'</b> · ' : ''}${e.role || 'Nhân viên'}${e.phone ? ' · ' + e.phone : ''}</div>
       </div>
       <div class="emp-item-actions">
         <button class="btn btn-outline btn-sm" onclick="editEmployee(${i})">Sửa</button>
@@ -1773,6 +1778,7 @@ function editEmployee(i) {
   document.getElementById('empName').value    = e.name;
   document.getElementById('empPhone').value   = e.phone || '';
   document.getElementById('empRole').value    = e.role  || '';
+  document.getElementById('empAgent').value   = e.agent_code || '';
   document.getElementById('empSaveBtnText').textContent = 'Cập nhật';
   document.getElementById('empCancelBtn').style.display = 'inline-flex';
 }
@@ -1782,6 +1788,7 @@ function cancelEmpEdit() {
   document.getElementById('empName').value   = '';
   document.getElementById('empPhone').value  = '';
   document.getElementById('empRole').value   = '';
+  document.getElementById('empAgent').value  = '';
   document.getElementById('empSaveBtnText').textContent = 'Thêm nhân viên';
   document.getElementById('empCancelBtn').style.display = 'none';
 }
@@ -1791,21 +1798,26 @@ async function saveEmployee() {
   if (!name) { toast('Vui lòng nhập họ tên', 'error'); return; }
   const phone = document.getElementById('empPhone').value.trim();
   const role  = document.getElementById('empRole').value.trim();
+  const agent_code = document.getElementById('empAgent').value.trim().toUpperCase();
   const editId = document.getElementById('empEditId').value;
   const sb = getSb();
+  // Cột agent_code chỉ có sau khi chạy supabase/employee_agent_code.sql
+  const hasAgentCol = employees.some(e => 'agent_code' in e);
+  if (agent_code && !hasAgentCol) toast('Chưa có cột agent_code trên server — chạy supabase/employee_agent_code.sql để lưu mã Agent', 'error');
+  const fields = hasAgentCol ? { name, phone, role, agent_code } : { name, phone, role };
 
   if (sb) {
     if (editId) {
-      const { error } = await sb.from('employees').update({ name, phone, role }).eq('id', editId);
+      const { error } = await sb.from('employees').update(fields).eq('id', editId);
       if (error) { toast('Lỗi cập nhật: ' + error.message, 'error'); return; }
     } else {
-      const { error } = await sb.from('employees').insert({ name, phone, role });
+      const { error } = await sb.from('employees').insert(fields);
       if (error) { toast('Lỗi thêm: ' + error.message, 'error'); return; }
     }
   } else {
     const id = editId || 'local-' + Date.now();
-    if (editId) { const idx = employees.findIndex(e => e.id === editId); if (idx >= 0) employees[idx] = { id, name, phone, role }; }
-    else employees.push({ id, name, phone, role });
+    if (editId) { const idx = employees.findIndex(e => e.id === editId); if (idx >= 0) employees[idx] = { id, ...fields }; }
+    else employees.push({ id, ...fields });
   }
 
   toast(editId ? 'Đã cập nhật nhân viên' : 'Đã thêm nhân viên: ' + name, 'success');
@@ -3171,8 +3183,9 @@ function renderTrackCurrentOrder() {
                 <button class="btn btn-green btn-sm" style="justify-content:center" onclick="advanceStatus('shipped')">Xác nhận bước này</button>
               </div>`;
             } else {
+              const nx = s.key === 'erp_sent' && !_nextxInfo();
               detail = `<div class="step-extra-form" onclick="event.stopPropagation()">
-                <button class="btn btn-green btn-sm" style="justify-content:center" onclick="advanceStatus('${s.key}')">Xác nhận bước này</button>
+                <button class="btn btn-green btn-sm" style="justify-content:center" onclick="advanceStatus('${s.key}')" ${nx&&_nextxBusy?'disabled':''}>${nx?(_nextxBusy?'Đang đẩy sang NextX...':'📤 Xác nhận & đẩy sang NextX'):'Xác nhận bước này'}</button>
               </div>`;
             }
           } else if (isDone) {
@@ -3224,6 +3237,17 @@ function renderTrackCurrentOrder() {
                   <button class="btn btn-outline btn-sm" style="margin-top:4px;color:var(--red);border-color:var(--red)" onclick="event.stopPropagation();_editingStep='shipped';renderTrackCurrentOrder()">Chỉnh sửa</button>
                 </div>`;
               }
+            } else if (s.key === 'erp_sent' && _nextxInfo()) {
+              const nx = _nextxInfo(), esc = v => String(v ?? '').replace(/</g,'&lt;');
+              detail = `<div class="step-extra-form" style="background:var(--surface-2);border-radius:6px;padding:8px;gap:3px" onclick="event.stopPropagation()">
+                <div style="font-size:11px;color:var(--green);font-weight:700">✓ Đã đẩy sang NextX</div>
+                <div style="font-size:11px;color:var(--text-3)">Mã đơn NextX: <strong style="color:var(--text);font-family:var(--mono)">${esc(nx.orderCode)}</strong></div>
+                <div style="font-size:11px;color:var(--text-3)">Trạng thái: <strong style="color:var(--text)">${esc(nx.status)}</strong> · Thanh toán: <strong style="color:var(--text)">${esc(nx.paymentStatus)}</strong></div>
+                <div style="font-size:11px;color:var(--text-3)">Tổng NextX tính: <strong style="color:var(--text);font-family:var(--mono)">${fmt(nx.total||0)} ₫</strong></div>
+                ${nx.agentCode ? `<div style="font-size:11px;color:var(--text-3)">Agent: <strong style="color:var(--text);font-family:var(--mono)">${esc(nx.agentCode)}</strong></div>` : ''}
+                ${tsStr}
+                <div style="font-size:10px;color:var(--text-3)">Sửa đơn sau khi đẩy sẽ không tự cập nhật bên NextX</div>
+              </div>`;
             } else {
               detail = `<div class="step-extra-form" style="background:var(--surface-2);border-radius:6px;padding:6px 8px" onclick="event.stopPropagation()">${tsStr||'<span style="font-size:10.5px;color:var(--text-3)">✓ Đã hoàn thành</span>'}</div>`;
             }
@@ -3253,8 +3277,9 @@ function renderTrackCurrentOrder() {
                 <button class="btn btn-green btn-sm" style="justify-content:center" onclick="advanceStatus('shipped')">Xác nhận bước này</button>
               </div>`;
             } else {
+              const nx = s.key === 'erp_sent' && !_nextxInfo();
               detail = `<div class="step-extra-form" onclick="event.stopPropagation()">
-                <button class="btn btn-green btn-sm" style="justify-content:center" onclick="advanceStatus('${s.key}')">Xác nhận bước này</button>
+                <button class="btn btn-green btn-sm" style="justify-content:center" onclick="advanceStatus('${s.key}')" ${nx&&_nextxBusy?'disabled':''}>${nx?(_nextxBusy?'Đang đẩy sang NextX...':'📤 Xác nhận & đẩy sang NextX'):'Xác nhận bước này'}</button>
               </div>`;
             }
           }
@@ -3269,8 +3294,7 @@ function renderTrackCurrentOrder() {
           </div>
         </div>`;
       }).join('')}
-    </div>
-    ${_nextxBlockHtml()}`;
+    </div>`;
 }
 
 function _getPharmDisplay() {
@@ -3311,6 +3335,8 @@ function selectPharm(id, code, name) {
 }
 
 async function advanceStatus(key) {
+  // Bước "Đã chuyển sang ERP": đẩy đơn sang NextX, thành công mới chuyển bước
+  if (key === 'erp_sent' && !_nextxInfo()) { await pushOrderToNextx(); return; }
   // Kiểm tra tồn kho trước khi chốt đơn
   if (key === 'confirmed') {
     const skusInCart = cart.filter(p => p.sku && !p.promo).map(p => p.sku);
@@ -3414,23 +3440,6 @@ let _nextxBusy = false;
 
 function _nextxInfo() { return _currentOrderStatus.status_timestamps?._nextx || null; }
 
-function _nextxBlockHtml() {
-  if (!_orderSavedAt && _isNewOrder) return '';
-  const info = _nextxInfo();
-  const box = 'margin-top:10px;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:11.5px';
-  if (info) {
-    return `<div style="${box};background:var(--surface-2)">
-      <div style="font-weight:700;color:var(--green)">✓ Đã đẩy sang NextX</div>
-      <div style="margin-top:3px;color:var(--text-2)">Mã đơn NextX: <strong style="font-family:var(--mono);color:var(--text)">${String(info.orderCode||'').replace(/</g,'&lt;')}</strong></div>
-      <div style="margin-top:2px;color:var(--text-3);font-size:10.5px">${info.pushedAt?fmtDateTime(new Date(info.pushedAt)):''} · Sửa đơn sau khi đẩy sẽ không tự cập nhật bên NextX</div>
-    </div>`;
-  }
-  return `<div style="${box}">
-    <button class="btn btn-outline btn-sm" id="btnPushNextx" style="width:100%;justify-content:center" onclick="pushOrderToNextx()" ${_nextxBusy?'disabled':''}>${_nextxBusy?'Đang đẩy...':'📤 Đẩy sang NextX'}</button>
-    <div style="margin-top:4px;color:var(--text-3);font-size:10.5px">Tạo đơn bán nháp trên NextX, nhân viên NextX xác nhận sau.</div>
-  </div>`;
-}
-
 const _NEXTX_PAY = { 'Tiền mặt':'CASH', 'Chuyển khoản':'BANK_TRANSFER', 'QR Pay':'BANK_TRANSFER', 'Quẹt thẻ':'CARD_POS', 'Thu hộ (COD)':'CASH' };
 
 function buildNextxPayload() {
@@ -3450,6 +3459,9 @@ function buildNextxPayload() {
   if (f.shipFee) noteParts.push('Phí ship tham khảo: ' + fmt(f.shipFee) + ' đ (chưa tính vào đơn)');
   if (f.carePointPay) noteParts.push('Điểm chăm sóc đã dùng: ' + fmt(f.carePointPay) + ' đ');
   if (f.deliveryDate) noteParts.push('Ngày giao: ' + f.deliveryDate);
+  const emp = employees.find(e => e.id === snap.created_by);
+  const agentCode = (emp?.agent_code || '').trim();
+  if (emp) noteParts.unshift('NV lập đơn: ' + emp.name + (agentCode ? ' (' + agentCode + ')' : ''));
   const payload = {
     externalOrderId: snap.id,
     customer: { fullName, phone },
@@ -3469,7 +3481,8 @@ function buildNextxPayload() {
   };
   if (discount > 0) payload.discountAmount = discount;
   if (isCod) payload.codAmount = expected;
-  return { payload, expected };
+  if (agentCode) payload.customFields = { agent_code: agentCode }; // NextX bỏ qua nếu cửa hàng chưa tạo trường này
+  return { payload, expected, agentCode, empName: emp?.name || '' };
 }
 
 async function pushOrderToNextx() {
@@ -3479,6 +3492,7 @@ async function pushOrderToNextx() {
   if (!NEXTX_PROXY_URL) { toast('Chưa cấu hình địa chỉ proxy NextX', 'error'); return; }
   const built = buildNextxPayload();
   if (built.error) { toast(built.error, 'error'); return; }
+  if (!built.agentCode && !confirm(`Nhân viên lập đơn${built.empName ? ' (' + built.empName + ')' : ''} chưa có Mã Agent.\nVẫn đẩy đơn sang NextX?`)) return;
   if (!confirm(`Đẩy đơn ${orderId} sang NextX?
 Tổng dự kiến: ${fmt(built.expected)} ₫ · ${built.payload.items.length} dòng hàng`)) return;
 
@@ -3507,9 +3521,14 @@ Tổng dự kiến: ${fmt(built.expected)} ₫ · ${built.payload.items.length} 
       return;
     }
     try { sessionStorage.setItem(NEXTX_PUSH_CODE_KEY, code); } catch {}
-    _currentOrderStatus = { ..._currentOrderStatus, status_timestamps: { ...(_currentOrderStatus.status_timestamps || {}),
-      _nextx: { orderId: j.orderId, orderCode: j.orderCode, pushedAt: new Date().toISOString() } } };
+    const now = new Date().toISOString();
+    _currentOrderStatus = { ..._currentOrderStatus, status: 'erp_sent', erp_code: j.orderCode || _currentOrderStatus.erp_code || '',
+      status_timestamps: { ...(_currentOrderStatus.status_timestamps || {}), erp_sent: now,
+        _nextx: { orderId: j.orderId, orderCode: j.orderCode, status: j.status, total: j.total, paymentStatus: j.paymentStatus,
+                  createdAt: j.createdAt, idempotentReplay: !!j.idempotentReplay, agentCode: built.agentCode, pushedAt: now } } };
+    _expandedStep = null;
     await _persistOrderStatus();
+    loadTrackOrders();
     const diff = Number(j.total) !== built.expected ? ` (NextX tính ${fmt(j.total)} ₫, app ${fmt(built.expected)} ₫ — kiểm tra lại)` : '';
     toast(`Đã đẩy sang NextX: ${j.orderCode}${diff}`, diff ? 'info' : 'success');
   } catch (e) {
