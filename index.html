@@ -3269,7 +3269,8 @@ function renderTrackCurrentOrder() {
           </div>
         </div>`;
       }).join('')}
-    </div>`;
+    </div>
+    ${_nextxBlockHtml()}`;
 }
 
 function _getPharmDisplay() {
@@ -3404,6 +3405,119 @@ async function _persistOrderStatus() {
     if (error) { toast('Lỗi lưu trạng thái lên server: ' + error.message, 'error'); return false; }
   }
   return true;
+}
+
+/* ══ ĐẨY ĐƠN SANG NEXTX (qua Cloudflare Worker proxy, khoá API nằm ở Worker) ══ */
+const NEXTX_PROXY_URL = 'https://invoice-nextx-proxy.lamhieuthuan.workers.dev'; // Cloudflare Worker proxy sang NextX
+const NEXTX_PUSH_CODE_KEY = 'tsp_nextx_push_code';
+let _nextxBusy = false;
+
+function _nextxInfo() { return _currentOrderStatus.status_timestamps?._nextx || null; }
+
+function _nextxBlockHtml() {
+  if (!_orderSavedAt && _isNewOrder) return '';
+  const info = _nextxInfo();
+  const box = 'margin-top:10px;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:11.5px';
+  if (info) {
+    return `<div style="${box};background:var(--surface-2)">
+      <div style="font-weight:700;color:var(--green)">✓ Đã đẩy sang NextX</div>
+      <div style="margin-top:3px;color:var(--text-2)">Mã đơn NextX: <strong style="font-family:var(--mono);color:var(--text)">${String(info.orderCode||'').replace(/</g,'&lt;')}</strong></div>
+      <div style="margin-top:2px;color:var(--text-3);font-size:10.5px">${info.pushedAt?fmtDateTime(new Date(info.pushedAt)):''} · Sửa đơn sau khi đẩy sẽ không tự cập nhật bên NextX</div>
+    </div>`;
+  }
+  return `<div style="${box}">
+    <button class="btn btn-outline btn-sm" id="btnPushNextx" style="width:100%;justify-content:center" onclick="pushOrderToNextx()" ${_nextxBusy?'disabled':''}>${_nextxBusy?'Đang đẩy...':'📤 Đẩy sang NextX'}</button>
+    <div style="margin-top:4px;color:var(--text-3);font-size:10.5px">Tạo đơn bán nháp trên NextX, nhân viên NextX xác nhận sau.</div>
+  </div>`;
+}
+
+const _NEXTX_PAY = { 'Tiền mặt':'CASH', 'Chuyển khoản':'BANK_TRANSFER', 'QR Pay':'BANK_TRANSFER', 'Quẹt thẻ':'CARD_POS', 'Thu hộ (COD)':'CASH' };
+
+function buildNextxPayload() {
+  const snap = getSnapshot(), f = snap.form;
+  const noSku = snap.cart.filter(p => !(p.sku||'').trim());
+  if (noSku.length) return { error: 'Có dòng chưa có mã SKU, không đẩy được: ' + noSku.map(p => p.name || '(không tên)').join(', ') };
+  if (!snap.cart.length) return { error: 'Đơn chưa có sản phẩm' };
+  const phone = (f.senderPhone || f.receiverPhone || '').trim();
+  if (!phone) return { error: 'Đơn chưa có SĐT khách' };
+  const fullName = (f.senderName || f.receiverName || '').trim() || 'Khách lẻ';
+  const sub = snap.cart.reduce((s,p) => s + (p.promo ? 0 : p.price*p.qty), 0);
+  const discount = Math.min(sub, (f.discountDirect||0) + (f.discountVoucher||0) + (f.carePointPay||0));
+  const expected = Math.max(0, sub - discount);
+  const isCod = f.paymentMethod === 'Thu hộ (COD)';
+  const noteParts = [];
+  if (f.orderNote) noteParts.push(f.orderNote);
+  if (f.shipFee) noteParts.push('Phí ship tham khảo: ' + fmt(f.shipFee) + ' đ (chưa tính vào đơn)');
+  if (f.carePointPay) noteParts.push('Điểm chăm sóc đã dùng: ' + fmt(f.carePointPay) + ' đ');
+  if (f.deliveryDate) noteParts.push('Ngày giao: ' + f.deliveryDate);
+  const payload = {
+    externalOrderId: snap.id,
+    customer: { fullName, phone },
+    items: snap.cart.map(p => {
+      const it = { sku: p.sku.trim(), quantity: p.qty, unitPrice: p.promo ? 0 : p.price };
+      if (p.unit) it.unitCode = p.unit;
+      if (p.promo) it.note = 'Hàng tặng / khuyến mại';
+      return it;
+    }),
+    paymentMethod: _NEXTX_PAY[f.paymentMethod] || 'CASH',
+    paidAmount: 0,
+    notes: noteParts.join(' | ').slice(0, 2000),
+    deliveryName: (f.receiverName || fullName).slice(0, 200),
+    deliveryPhone: (f.receiverPhone || phone).trim(),
+    deliveryAddressLine: (f.address || '').slice(0, 500),
+    orderDate: snap.createdAt
+  };
+  if (discount > 0) payload.discountAmount = discount;
+  if (isCod) payload.codAmount = expected;
+  return { payload, expected };
+}
+
+async function pushOrderToNextx() {
+  if (_nextxBusy) return;
+  if (_nextxInfo()) { toast('Đơn này đã đẩy sang NextX rồi', 'info'); return; }
+  if (_hasUnsavedChanges || !_orderSavedAt) { toast('Hãy lưu đơn trước khi đẩy sang NextX', 'error'); return; }
+  if (!NEXTX_PROXY_URL) { toast('Chưa cấu hình địa chỉ proxy NextX', 'error'); return; }
+  const built = buildNextxPayload();
+  if (built.error) { toast(built.error, 'error'); return; }
+  if (!confirm(`Đẩy đơn ${orderId} sang NextX?
+Tổng dự kiến: ${fmt(built.expected)} ₫ · ${built.payload.items.length} dòng hàng`)) return;
+
+  let code = '';
+  try { code = sessionStorage.getItem(NEXTX_PUSH_CODE_KEY) || ''; } catch {}
+  if (!code) code = (prompt('Nhập mã đẩy đơn NextX:') || '').trim();
+  if (!code) return;
+
+  _nextxBusy = true; renderTrackCurrentOrder();
+  try {
+    const res = await fetch(NEXTX_PROXY_URL.replace(/\/$/, '') + '/orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Push-Code': code },
+      body: JSON.stringify(built.payload)
+    });
+    const text = await res.text();
+    let j = null; try { j = JSON.parse(text); } catch {}
+    if (res.status === 401 && j?.error === 'PUSH_CODE_INVALID') {
+      try { sessionStorage.removeItem(NEXTX_PUSH_CODE_KEY); } catch {}
+      toast('Mã đẩy đơn không đúng', 'error'); return;
+    }
+    if (!res.ok) {
+      const why = j?.errors ? Object.values(j.errors).flat().join('; ') : (j?.title || j?.error || ('HTTP ' + res.status));
+      console.error('[NextX] lỗi đẩy đơn', res.status, text);
+      toast('NextX từ chối: ' + why + (j?.errorCode ? ' (' + j.errorCode + ')' : ''), 'error');
+      return;
+    }
+    try { sessionStorage.setItem(NEXTX_PUSH_CODE_KEY, code); } catch {}
+    _currentOrderStatus = { ..._currentOrderStatus, status_timestamps: { ...(_currentOrderStatus.status_timestamps || {}),
+      _nextx: { orderId: j.orderId, orderCode: j.orderCode, pushedAt: new Date().toISOString() } } };
+    await _persistOrderStatus();
+    const diff = Number(j.total) !== built.expected ? ` (NextX tính ${fmt(j.total)} ₫, app ${fmt(built.expected)} ₫ — kiểm tra lại)` : '';
+    toast(`Đã đẩy sang NextX: ${j.orderCode}${diff}`, diff ? 'info' : 'success');
+  } catch (e) {
+    console.error('[NextX] lỗi mạng', e);
+    toast('Không gọi được proxy NextX: ' + e.message, 'error');
+  } finally {
+    _nextxBusy = false; renderTrackCurrentOrder();
+  }
 }
 
 /* ── Unsaved badge ── */

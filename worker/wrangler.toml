@@ -1,0 +1,12 @@
+name = "invoice-nextx-proxy"
+main = "src/index.js"
+compatibility_date = "2026-09-09"
+
+[vars]
+ALLOWED_ORIGINS = "https://invoice.trungson.me"
+NEXTX_BRANCH_NAME = "main"
+# Có thể ghim thẳng UUID chi nhánh để bỏ bước tra cứu: NEXTX_BRANCH_ID = "..."
+
+# Bí mật (đặt bằng `wrangler secret put`, KHÔNG ghi vào file này):
+#   NEXTX_API_KEY  - khóa Open API của NextX (nxk_...)
+#   PUSH_CODE      - mã nhân viên nhập trên app để được phép đẩy đơn
