@@ -3249,6 +3249,7 @@ function renderTrackCurrentOrder() {
                 ${nx.priceMode === 'catalog' ? '<div style="font-size:10px;color:var(--amber)">Giá đơn dùng giá niêm yết NextX (API key chưa có quyền ghi đè giá)</div>' : ''}
                 ${nx.agentCode ? `<div style="font-size:11px;color:var(--text-3)">Mã nhân viên: <strong style="color:var(--text);font-family:var(--mono)">${esc(nx.agentCode)}</strong>${nx.assignmentApplied ? ' · Đã gán NextX' : ''}</div>` : ''}
                 ${nx.assignedToName ? `<div style="font-size:11px;color:var(--text-3)">NV phụ trách NextX: <strong style="color:var(--text)">${esc(nx.assignedToName)}</strong></div>` : ''}
+                ${nx.assignmentApplied === false ? `<div style="font-size:10px;color:var(--amber)">Đã đẩy đơn nhưng chưa gán NV NextX: ${esc(nx.assignmentErrorDetail || nx.assignmentError || 'cần kiểm tra quyền API')}</div>` : ''}
                 ${tsStr}
                 <div style="font-size:10px;color:var(--text-3)">Sửa đơn sau khi đẩy sẽ không tự cập nhật bên NextX</div>
               </div>`;
@@ -3565,14 +3566,16 @@ Tổng dự kiến: ${fmt(built.expected)} ₫ · ${built.payload.items.length} 
       status_timestamps: { ...(_currentOrderStatus.status_timestamps || {}), erp_sent: now,
         _nextx: { orderId: j.orderId, orderCode: j.orderCode, status: j.status, total: j.total, paymentStatus: j.paymentStatus,
                   createdAt: j.createdAt, idempotentReplay: !!j.idempotentReplay, agentCode: built.agentCode,
-                  assignedTo: j.assignedTo, assignedToName: j.assignedToName, assignmentApplied: !!j.assignmentApplied,
+                  assignedTo: j.assignedTo, assignedToName: j.assignedToName, assignmentApplied: j.assignmentApplied,
+                  assignmentError: j.assignmentError, assignmentErrorDetail: j.assignmentErrorDetail,
                   priceMode, pushedAt: now } } };
     _expandedStep = null;
     await _persistOrderStatus();
     loadTrackOrders();
     const diff = Number(j.total) !== built.expected ? ` (NextX tính ${fmt(j.total)} ₫, app ${fmt(built.expected)} ₫ — kiểm tra lại)` : '';
     const catalogNote = priceMode === 'catalog' ? ' — dùng giá niêm yết NextX vì API key chưa có quyền ghi đè giá' : '';
-    toast(`Đã đẩy sang NextX: ${j.orderCode}${catalogNote}${diff}`, priceMode === 'catalog' || diff ? 'info' : 'success');
+    const assignmentNote = j.assignmentApplied === false ? ' — đã đẩy nhưng chưa gán nhân viên NextX' : '';
+    toast(`Đã đẩy sang NextX: ${j.orderCode}${catalogNote}${diff}${assignmentNote}`, priceMode === 'catalog' || diff || assignmentNote ? 'info' : 'success');
   } catch (e) {
     console.error('[NextX] lỗi mạng', e);
     toast('Không gọi được proxy NextX: ' + e.message, 'error');

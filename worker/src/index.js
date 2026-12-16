@@ -158,8 +158,15 @@ async function resolveEmployee(env, code) {
   if (cached && Date.now() - cached.at < EMPLOYEE_TTL_MS) return cached.value;
 
   const query = new URLSearchParams({ search: wanted, status: "ACTIVE", page: "1", pageSize: "100" });
-  const res = await nextxRoot(env, "GET", `/hrm/employees?${query.toString()}`);
-  const { text, data } = await readJsonResponse(res);
+  let res = await nextxRoot(env, "GET", `/hrm/employees?${query.toString()}`);
+  let response = await readJsonResponse(res);
+  // Một số API key chỉ được cấp quyền danh bạ nhân viên, không có hrm.employees.view.
+  if (!res.ok && (res.status === 401 || res.status === 403)) {
+    const directoryQuery = new URLSearchParams({ search: wanted, page: "1", pageSize: "100" });
+    res = await nextxRoot(env, "GET", `/hrm/employees/directory?${directoryQuery.toString()}`);
+    response = await readJsonResponse(res);
+  }
+  const { text, data } = response;
   if (!res.ok) {
     const value = { error: `EMPLOYEE_LOOKUP_HTTP_${res.status}`, detail: data?.title || data?.detail || text.slice(0, 300) };
     employeeCache.set(key, { at: Date.now(), value });
@@ -207,14 +214,16 @@ async function finalizeOpenOrder(res, body, env, cors, extraHeaders = {}) {
   const agentCode = body.customFields.agent_code;
   const assignment = await assignOrderEmployee(env, data, agentCode);
   if (assignment.error) {
+    // Đơn đã được NextX tạo/idempotent replay thành công. Không biến lỗi phân
+    // công hậu xử lý thành lỗi đẩy đơn; trả cờ cảnh báo để invoice lưu mã đơn
+    // và hiển thị rõ rằng cần cấp scope hoặc xử lý gán NV sau.
     return json({
-      error: "NEXTX_AGENT_ASSIGNMENT_FAILED",
-      errorCode: assignment.error,
-      detail: assignment.detail || `Không tìm thấy/không gán được mã nhân viên ${agentCode}`,
+      ...data,
       agentCode,
-      orderCode: data.orderCode,
-      orderId: data.orderId,
-    }, 502, { ...cors, ...extraHeaders });
+      assignmentApplied: false,
+      assignmentError: assignment.error,
+      assignmentErrorDetail: assignment.detail || `Không tìm thấy/không gán được mã nhân viên ${agentCode}`,
+    }, res.status, { ...cors, ...extraHeaders });
   }
 
   return json({
