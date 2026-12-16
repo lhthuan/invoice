@@ -3186,7 +3186,8 @@ function renderTrackCurrentOrder() {
             if (s.extra === 'pharmacy') {
               detail = `<div class="step-extra-form" onclick="event.stopPropagation()">
                 <div style="position:relative">
-                  <input type="text" id="stepPharmacySearch" placeholder="Tìm nhà thuốc (tên hoặc mã)..." autocomplete="off"
+                  <label for="stepPharmacySearch" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0">Tìm nhà thuốc theo tên hoặc mã</label>
+                  <input type="search" id="stepPharmacySearch" name="pharmacy_search" placeholder="Tìm nhà thuốc (tên hoặc mã)..." autocomplete="off" aria-label="Tìm nhà thuốc theo tên hoặc mã" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true"
                     value="${_getPharmDisplay()}"
                     oninput="filterPharmSearch(this.value)"
                     onfocus="filterPharmSearch(this.value)"
@@ -3287,7 +3288,8 @@ function renderTrackCurrentOrder() {
             if (s.extra === 'pharmacy') {
               detail = `<div class="step-extra-form" onclick="event.stopPropagation()">
                 <div style="position:relative">
-                  <input type="text" id="stepPharmacySearch" placeholder="Tìm nhà thuốc (tên hoặc mã)..." autocomplete="off"
+                  <label for="stepPharmacySearch" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0">Tìm nhà thuốc theo tên hoặc mã</label>
+                  <input type="search" id="stepPharmacySearch" name="pharmacy_search" placeholder="Tìm nhà thuốc (tên hoặc mã)..." autocomplete="off" aria-label="Tìm nhà thuốc theo tên hoặc mã" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true"
                     oninput="filterPharmSearch(this.value)"
                     onfocus="filterPharmSearch(this.value)"
                     onblur="setTimeout(()=>{const d=document.getElementById('pharmSearchDrop');if(d)d.style.display='none'},200)"
