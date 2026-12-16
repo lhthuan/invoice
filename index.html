@@ -3443,7 +3443,8 @@ async function _persistOrderStatus() {
 
 /* ══ ĐẨY ĐƠN SANG NEXTX (qua Cloudflare Worker proxy, khoá API nằm ở Worker) ══ */
 const NEXTX_PROXY_URL = 'https://invoice-nextx-proxy.lamhieuthuan.workers.dev'; // Cloudflare Worker proxy sang NextX
-const NEXTX_PUSH_CODE_KEY = 'tsp_nextx_push_code';
+// Mã đẩy được giữ ở Worker; invoice không hỏi và không lưu secret phía trình duyệt.
+const NEXTX_AUTO_PUSH = true;
 let _nextxBusy = false;
 
 function _nextxInfo() { return _currentOrderStatus.status_timestamps?._nextx || null; }
@@ -3538,22 +3539,25 @@ async function pushOrderToNextx() {
   if (!confirm(`Đẩy đơn ${orderId} sang NextX?
 Tổng dự kiến: ${fmt(built.expected)} ₫ · ${built.payload.items.length} dòng hàng`)) return;
 
-  let code = '';
-  try { code = sessionStorage.getItem(NEXTX_PUSH_CODE_KEY) || ''; } catch {}
-  if (!code) code = (prompt('Nhập mã đẩy đơn NextX:') || '').trim();
-  if (!code) return;
-
   _nextxBusy = true; renderTrackCurrentOrder();
   try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (!NEXTX_AUTO_PUSH) {
+      let code = '';
+      try { code = sessionStorage.getItem('tsp_nextx_push_code') || ''; } catch {}
+      if (!code) code = (prompt('Nhập mã đẩy đơn NextX:') || '').trim();
+      if (!code) return;
+      headers['X-Push-Code'] = code;
+    }
     const res = await fetch(NEXTX_PROXY_URL.replace(/\/$/, '') + '/orders', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Push-Code': code },
+      headers,
       body: JSON.stringify(built.payload)
     });
     const text = await res.text();
     let j = null; try { j = JSON.parse(text); } catch {}
     if (res.status === 401 && j?.error === 'PUSH_CODE_INVALID') {
-      try { sessionStorage.removeItem(NEXTX_PUSH_CODE_KEY); } catch {}
+      try { sessionStorage.removeItem('tsp_nextx_push_code'); } catch {}
       toast('Mã đẩy đơn không đúng', 'error'); return;
     }
     if (!res.ok) {
@@ -3567,7 +3571,6 @@ Tổng dự kiến: ${fmt(built.expected)} ₫ · ${built.payload.items.length} 
       toast('NextX từ chối: ' + why + (j?.errorCode ? ' (' + j.errorCode + ')' : ''), 'error');
       return;
     }
-    try { sessionStorage.setItem(NEXTX_PUSH_CODE_KEY, code); } catch {}
     const now = new Date().toISOString();
     const priceMode = res.headers.get('X-NextX-Price-Mode') || 'override';
     _currentOrderStatus = { ..._currentOrderStatus, status: 'erp_sent', erp_code: j.orderCode || _currentOrderStatus.erp_code || '',

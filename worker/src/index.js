@@ -1,6 +1,6 @@
 /**
  * Proxy đẩy đơn từ app invoice sang NextX Open API Bán hàng.
- * Giữ khóa NextX ở phía server; app chỉ gọi proxy này kèm mã đẩy đơn (X-Push-Code).
+ * Giữ khóa NextX và mã đẩy ở phía server; app không cần biết các bí mật này.
  *   POST /orders              tạo đơn bán (chi nhánh do proxy chọn)
  *   GET  /orders/{externalId} xem trạng thái đơn
  *   GET  /branches            danh sách chi nhánh (để kiểm tra cấu hình)
@@ -419,7 +419,11 @@ export default {
     if (req.method === "OPTIONS") return new Response(null, { status: cors["Access-Control-Allow-Origin"] ? 204 : 403, headers: cors });
     if (!cors["Access-Control-Allow-Origin"]) return json({ error: "ORIGIN_NOT_ALLOWED" }, 403, {});
     if (!env.NEXTX_API_KEY || !env.PUSH_CODE) return json({ error: "PROXY_NOT_CONFIGURED" }, 500, cors);
-    if (!safeEqual(req.headers.get("X-Push-Code") || "", env.PUSH_CODE)) return json({ error: "PUSH_CODE_INVALID" }, 401, cors);
+    // Chế độ tự động chỉ được bật ở Worker. PUSH_CODE vẫn tồn tại phía server,
+    // không gửi xuống browser; origin đã được kiểm tra chính xác ở phía trên.
+    const automaticPush = String(env.NEXTX_AUTO_PUSH || "").toLowerCase() === "true";
+    if (!automaticPush && !safeEqual(req.headers.get("X-Push-Code") || "", env.PUSH_CODE))
+      return json({ error: "PUSH_CODE_INVALID" }, 401, cors);
 
     const url = new URL(req.url);
     try {

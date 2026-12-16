@@ -5,6 +5,7 @@ compatibility_date = "2026-09-09"
 [vars]
 ALLOWED_ORIGINS = "https://invoice.trungson.me"
 NEXTX_BRANCH_NAME = "main"
+NEXTX_AUTO_PUSH = "true"
 # Có thể ghim thẳng UUID chi nhánh để bỏ bước tra cứu: NEXTX_BRANCH_ID = "..."
 
 # Bí mật (đặt bằng `wrangler secret put`, KHÔNG ghi vào file này):
@@ -13,4 +14,7 @@ NEXTX_BRANCH_NAME = "main"
 #                    call.agents.view để tra mã agent tổng đài,
 #                    hrm.employees.view (hoặc hrm.employees.directory_view) và
 #                    dms.orders.manage để tự gán NV phụ trách.
-#   PUSH_CODE      - mã nhân viên nhập trên app để được phép đẩy đơn
+#   PUSH_CODE      - mã đẩy nội bộ; Worker dùng tự động, không gửi xuống app
+#
+# NEXTX_AUTO_PUSH=true cho phép invoice gọi Worker mà không nhập mã mỗi lần.
+# Worker vẫn chỉ nhận origin đã khai báo ở ALLOWED_ORIGINS.
