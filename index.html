@@ -920,9 +920,9 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
             <option value="">Tất cả TT</option>
             <option value="quoted">Đã báo giá</option>
             <option value="confirmed">Chốt đơn</option>
-            <option value="erp_sent">Đã đẩy sang NextX</option>
-            <option value="pharmacy_sent">Đến NT</option>
-            <option value="shipped">Lên vận đơn</option>
+            <option value="erp_sent">Đẩy sang NextX</option>
+            <option value="pharmacy_sent">Đã lên ERP và báo nhà thuốc</option>
+            <option value="shipped">Đã gọi vận đơn qua NextX</option>
             <option value="delivered">Giao hàng</option>
             <option value="reconciled">Đối soát</option>
           </select>
@@ -1532,9 +1532,9 @@ CREATE POLICY "anon_select" ON branches FOR SELECT TO anon USING (true);</pre>
               <option value="">Tất cả trạng thái</option>
               <option value="quoted">Đã báo giá</option>
               <option value="confirmed">Chốt đơn</option>
-              <option value="erp_sent">Đã đẩy sang NextX</option>
-              <option value="pharmacy_sent">Đến nhà thuốc</option>
-              <option value="shipped">Lên vận đơn</option>
+              <option value="erp_sent">Đẩy sang NextX</option>
+              <option value="pharmacy_sent">Đã lên ERP và báo nhà thuốc</option>
+              <option value="shipped">Đã gọi vận đơn qua NextX</option>
               <option value="delivered">Giao hàng</option>
               <option value="reconciled">Đối soát</option>
             </select>
@@ -3079,9 +3079,9 @@ function toast(msg,type='info'){
 const ORDER_STATUS_FLOW = [
   { key:'quoted',        label:'Đã báo giá',              icon:'📋', cls:'sb-quoted' },
   { key:'confirmed',     label:'Khách chốt đơn',          icon:'✅', cls:'sb-confirmed' },
-  { key:'erp_sent',      label:'Đã đẩy sang NextX',       icon:'📤', cls:'sb-erp' },
-  { key:'pharmacy_sent', label:'Đã chuyển đến nhà thuốc', icon:'🏪', cls:'sb-pharmacy', extra:'pharmacy' },
-  { key:'shipped',       label:'Đã lên vận đơn',          icon:'🚚', cls:'sb-shipped',  extra:'tracking' },
+  { key:'erp_sent',      label:'Đẩy sang NextX',          icon:'📤', cls:'sb-erp' },
+  { key:'pharmacy_sent', label:'Đã lên ERP và báo nhà thuốc', icon:'🏪', cls:'sb-pharmacy', extra:'pharmacy' },
+  { key:'shipped',       label:'Đã gọi vận đơn qua NextX', icon:'🚚', cls:'sb-shipped',  extra:'tracking' },
   { key:'delivered',     label:'Đã giao hàng',            icon:'📦', cls:'sb-delivered' },
   { key:'reconciled',    label:'Đã đối soát',             icon:'✔️', cls:'sb-reconciled' }
 ];
@@ -3115,6 +3115,29 @@ async function loadShippingProviders() {
   if (!sb) return;
   const { data } = await sb.from('shipping_providers').select('*').order('name');
   if (data) shippingProviders = data;
+}
+
+function renderNextxInfoPanel() {
+  const nx = _nextxInfo();
+  if (!nx) return '';
+  const esc = v => String(v ?? '').replace(/</g,'&lt;');
+  const ts = _currentOrderStatus.status_timestamps?.erp_sent;
+  const tsStr = ts ? `<div style="font-size:10px;color:var(--text-3);margin-top:3px">🕐 ${fmtDateTime(new Date(ts))}</div>` : '';
+  return `<div class="step-extra-form" style="background:var(--surface-2);border-radius:6px;padding:8px;gap:3px" onclick="event.stopPropagation()">
+    <div style="font-size:11px;color:var(--green);font-weight:700">✓ Đẩy sang NextX thành công</div>
+    <div style="font-size:11px;color:var(--text-3)">Mã đơn NextX: <strong style="color:var(--text);font-family:var(--mono)">${esc(nx.orderCode)}</strong></div>
+    <div style="font-size:11px;color:var(--text-3)">Trạng thái: <strong style="color:var(--text)">${esc(nx.status)}</strong> · Thanh toán: <strong style="color:var(--text)">${esc(nx.paymentStatus)}</strong></div>
+    <div style="font-size:11px;color:var(--text-3)">Tổng NextX tính: <strong style="color:var(--text);font-family:var(--mono)">${fmt(nx.total||0)} ₫</strong></div>
+    ${nx.priceMode === 'catalog' ? '<div style="font-size:10px;color:var(--amber)">Giá đơn dùng giá niêm yết NextX (API key chưa có quyền ghi đè giá)</div>' : ''}
+    ${nx.agentCode ? `<div style="font-size:11px;color:var(--text-3)">Mã nhân viên: <strong style="color:var(--text);font-family:var(--mono)">${esc(nx.agentCode)}</strong>${nx.assignmentApplied ? ' · Đã gán NextX' : ''}</div>` : ''}
+    ${nx.assignmentSkipped ? '<div style="font-size:10px;color:var(--text-3)">Tạm bỏ qua gán nhân viên NextX</div>' : ''}
+    ${nx.assignedToName ? `<div style="font-size:11px;color:var(--text-3)">NV phụ trách NextX: <strong style="color:var(--text)">${esc(nx.assignedToName)}</strong></div>` : ''}
+    ${nx.assignmentApplied === false ? `<div style="font-size:10px;color:var(--amber)">Đã đẩy đơn nhưng chưa gán NV NextX: ${esc(nx.assignmentErrorDetail || nx.assignmentError || 'cần kiểm tra quyền API')}</div>` : ''}
+    ${nx.crmContactId ? `<div style="font-size:11px;color:var(--text-3)">Contact CRM: <strong style="color:var(--text)">${esc(nx.crmContactName || nx.crmContactId)}</strong>${nx.crmContactCreated ? ' · đã tạo mới' : ''}</div>` : ''}
+    ${nx.crmContactWarning ? `<div style="font-size:10px;color:var(--amber)">${esc(nx.crmContactWarning)}</div>` : ''}
+    ${tsStr}
+    <div style="font-size:10px;color:var(--text-3)">Mã này được lưu tại invoice để tham chiếu đơn trên NextX</div>
+  </div>`;
 }
 
 /* ── Track panel: current order status stepper ── */
@@ -3172,7 +3195,7 @@ function renderTrackCurrentOrder() {
                   <input type="hidden" id="stepPharmacyId" value="${_currentOrderStatus.pharmacy_id||''}">
                   <div id="pharmSearchDrop" style="display:none;position:absolute;top:100%;left:0;right:0;background:#fff;border:1.5px solid var(--green-mid);border-radius:0 0 6px 6px;z-index:200;max-height:160px;overflow-y:auto;box-shadow:0 4px 12px rgba(0,0,0,.12)"></div>
                 </div>
-                <button class="btn btn-green btn-sm" style="justify-content:center" onclick="advanceStatus('pharmacy_sent')">Xác nhận bước này</button>
+                <button class="btn btn-green btn-sm" style="justify-content:center" onclick="advanceStatus('pharmacy_sent')">Xác nhận đã lên ERP và báo nhà thuốc</button>
               </div>`;
             } else if (s.extra === 'tracking') {
               detail = `<div class="step-extra-form" onclick="event.stopPropagation()">
@@ -3181,8 +3204,10 @@ function renderTrackCurrentOrder() {
                   ${shippingProviders.map(p=>`<option value="${p.id}" ${_currentOrderStatus.shipping_provider_id===p.id?'selected':''}>${p.name.replace(/</g,'&lt;')}</option>`).join('')}
                 </select>
                 <input type="text" id="stepTrackCode" value="${_currentOrderStatus.tracking_code||''}" placeholder="Mã vận đơn">
-                <button class="btn btn-green btn-sm" style="justify-content:center" onclick="advanceStatus('shipped')">Xác nhận bước này</button>
+                <button class="btn btn-green btn-sm" style="justify-content:center" onclick="advanceStatus('shipped')">Xác nhận đã gọi vận đơn qua NextX</button>
               </div>`;
+            } else if (s.key === 'erp_sent' && _nextxInfo()) {
+              detail = renderNextxInfoPanel();
             } else {
               const nx = s.key === 'erp_sent' && !_nextxInfo();
               detail = `<div class="step-extra-form" onclick="event.stopPropagation()">
@@ -3240,7 +3265,7 @@ function renderTrackCurrentOrder() {
             } else if (s.key === 'erp_sent' && _nextxInfo()) {
               const nx = _nextxInfo(), esc = v => String(v ?? '').replace(/</g,'&lt;');
               detail = `<div class="step-extra-form" style="background:var(--surface-2);border-radius:6px;padding:8px;gap:3px" onclick="event.stopPropagation()">
-                <div style="font-size:11px;color:var(--green);font-weight:700">✓ Đã đẩy sang NextX</div>
+                <div style="font-size:11px;color:var(--green);font-weight:700">✓ Đẩy sang NextX thành công</div>
                 <div style="font-size:11px;color:var(--text-3)">Mã đơn NextX: <strong style="color:var(--text);font-family:var(--mono)">${esc(nx.orderCode)}</strong></div>
                 <div style="font-size:11px;color:var(--text-3)">Trạng thái: <strong style="color:var(--text)">${esc(nx.status)}</strong> · Thanh toán: <strong style="color:var(--text)">${esc(nx.paymentStatus)}</strong></div>
                 <div style="font-size:11px;color:var(--text-3)">Tổng NextX tính: <strong style="color:var(--text);font-family:var(--mono)">${fmt(nx.total||0)} ₫</strong></div>
@@ -3270,7 +3295,7 @@ function renderTrackCurrentOrder() {
                   <input type="hidden" id="stepPharmacyId" value="">
                   <div id="pharmSearchDrop" style="display:none;position:absolute;top:100%;left:0;right:0;background:#fff;border:1.5px solid var(--green-mid);border-radius:0 0 6px 6px;z-index:200;max-height:160px;overflow-y:auto;box-shadow:0 4px 12px rgba(0,0,0,.12)"></div>
                 </div>
-                <button class="btn btn-green btn-sm" style="justify-content:center" onclick="advanceStatus('pharmacy_sent')">Xác nhận bước này</button>
+                <button class="btn btn-green btn-sm" style="justify-content:center" onclick="advanceStatus('pharmacy_sent')">Xác nhận đã lên ERP và báo nhà thuốc</button>
               </div>`;
             } else if (s.extra === 'tracking') {
               detail = `<div class="step-extra-form" onclick="event.stopPropagation()">
@@ -3279,7 +3304,7 @@ function renderTrackCurrentOrder() {
                   ${shippingProviders.map(p=>`<option value="${p.id}">${p.name.replace(/</g,'&lt;')}</option>`).join('')}
                 </select>
                 <input type="text" id="stepTrackCode" placeholder="Mã vận đơn">
-                <button class="btn btn-green btn-sm" style="justify-content:center" onclick="advanceStatus('shipped')">Xác nhận bước này</button>
+                <button class="btn btn-green btn-sm" style="justify-content:center" onclick="advanceStatus('shipped')">Xác nhận đã gọi vận đơn qua NextX</button>
               </div>`;
             } else {
               const nx = s.key === 'erp_sent' && !_nextxInfo();
@@ -3340,7 +3365,7 @@ function selectPharm(id, code, name) {
 }
 
 async function advanceStatus(key) {
-  // Bước "Đã đẩy sang NextX": đẩy đơn thành công mới chuyển bước
+  // Bước "Đẩy sang NextX": đẩy đơn thành công mới chuyển bước
   if (key === 'erp_sent' && !_nextxInfo()) { await pushOrderToNextx(); return; }
   // Kiểm tra tồn kho trước khi chốt đơn
   if (key === 'confirmed') {
@@ -3586,7 +3611,7 @@ Tổng dự kiến: ${fmt(built.expected)} ₫ · ${built.payload.items.length} 
     const catalogNote = priceMode === 'catalog' ? ' — dùng giá niêm yết NextX vì API key chưa có quyền ghi đè giá' : '';
     const assignmentNote = j.assignmentApplied === false ? ' — đã đẩy nhưng chưa gán nhân viên NextX' : '';
     const contactNote = j.crmContactWarning ? ' — SĐT đã có contact CRM nhưng tên khác' : '';
-    toast(`Đã đẩy sang NextX: ${j.orderCode}${catalogNote}${diff}${assignmentNote}${contactNote}`, priceMode === 'catalog' || diff || assignmentNote || contactNote ? 'info' : 'success');
+    toast(`Đẩy sang NextX thành công: ${j.orderCode}${catalogNote}${diff}${assignmentNote}${contactNote}`, priceMode === 'catalog' || diff || assignmentNote || contactNote ? 'info' : 'success');
   } catch (e) {
     console.error('[NextX] lỗi mạng', e);
     toast('Không gọi được proxy NextX: ' + e.message, 'error');
