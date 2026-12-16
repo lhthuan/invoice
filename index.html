@@ -465,6 +465,8 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
 .status-step:hover{background:var(--surface-2)}
 .status-step.s-done{opacity:.8}
 .status-step.s-current{border-color:var(--orange);background:var(--orange-xlight)}
+.status-step.s-locked{cursor:not-allowed!important;opacity:.5}
+.status-step.s-locked:hover{background:transparent}
 .step-dot{width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:10px;font-weight:700;margin-top:1px}
 .step-dot.d-done{background:var(--green);color:#fff}
 .step-dot.d-current{background:var(--orange);color:#fff}
@@ -3098,6 +3100,9 @@ let _orderSavedAt = '';
 
 function toggleStepExpand(key, event) {
   if (event && event.target.closest('button,input,select')) return;
+  const currentIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === (_currentOrderStatus.status || 'quoted'));
+  const stepIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === key);
+  if (stepIdx > currentIdx) return;
   if (_expandedStep !== key) _editingStep = null;
   _expandedStep = (_expandedStep === key) ? null : key;
   renderTrackCurrentOrder();
@@ -3161,10 +3166,10 @@ function renderTrackCurrentOrder() {
     <div class="status-steps">
       ${ORDER_STATUS_FLOW.map((s,i) => {
         const isDone = i < curIdx, isCur = i === curIdx, isPend = i > curIdx;
-        const isExp  = _expandedStep === s.key;
+        const isExp  = !isPend && _expandedStep === s.key;
         const dotCls = isDone?'d-done':isCur?'d-current':'d-pending';
         const lblCls = isDone?'l-done':isCur?'l-current':'l-pending';
-        const stepCls = isCur?'s-current':isDone?'s-done':'';
+        const stepCls = isCur?'s-current':isDone?'s-done':isPend?'s-locked':'';
 
         // Always-visible summary line for steps with stored data
         let sub = '';
@@ -3367,6 +3372,13 @@ function selectPharm(id, code, name) {
 }
 
 async function advanceStatus(key) {
+  const currentIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === (_currentOrderStatus.status || 'quoted'));
+  const targetIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === key);
+  if (targetIdx < 0 || targetIdx !== currentIdx) {
+    const current = ORDER_STATUS_FLOW[currentIdx] || ORDER_STATUS_FLOW[0];
+    if (targetIdx > currentIdx) toast(`Hoàn tất bước "${current.label}" trước khi thao tác bước tiếp theo`, 'error');
+    return;
+  }
   // Bước "Đẩy sang NextX": đẩy đơn thành công mới chuyển bước
   if (key === 'erp_sent' && !_nextxInfo()) { await pushOrderToNextx(); return; }
   // Kiểm tra tồn kho trước khi chốt đơn
@@ -3437,11 +3449,9 @@ async function saveStepEdit(key) {
 }
 
 async function jumpStatus(key) {
-  const s = ORDER_STATUS_FLOW.find(x=>x.key===key);
-  _currentOrderStatus = {..._currentOrderStatus, status:key};
-  await _persistOrderStatus();
-  renderTrackCurrentOrder();
-  await loadTrackOrders();
+  const currentIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === (_currentOrderStatus.status || 'quoted'));
+  const targetIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === key);
+  if (targetIdx < 0 || targetIdx !== currentIdx) return;
 }
 
 async function _persistOrderStatus() {
