@@ -920,7 +920,7 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
             <option value="">Tất cả TT</option>
             <option value="quoted">Đã báo giá</option>
             <option value="confirmed">Chốt đơn</option>
-            <option value="erp_sent">Chuyển ERP</option>
+            <option value="erp_sent">Đã đẩy sang NextX</option>
             <option value="pharmacy_sent">Đến NT</option>
             <option value="shipped">Lên vận đơn</option>
             <option value="delivered">Giao hàng</option>
@@ -1532,7 +1532,7 @@ CREATE POLICY "anon_select" ON branches FOR SELECT TO anon USING (true);</pre>
               <option value="">Tất cả trạng thái</option>
               <option value="quoted">Đã báo giá</option>
               <option value="confirmed">Chốt đơn</option>
-              <option value="erp_sent">Chuyển ERP</option>
+              <option value="erp_sent">Đã đẩy sang NextX</option>
               <option value="pharmacy_sent">Đến nhà thuốc</option>
               <option value="shipped">Lên vận đơn</option>
               <option value="delivered">Giao hàng</option>
@@ -3079,7 +3079,7 @@ function toast(msg,type='info'){
 const ORDER_STATUS_FLOW = [
   { key:'quoted',        label:'Đã báo giá',              icon:'📋', cls:'sb-quoted' },
   { key:'confirmed',     label:'Khách chốt đơn',          icon:'✅', cls:'sb-confirmed' },
-  { key:'erp_sent',      label:'Đã chuyển sang ERP',      icon:'🔄', cls:'sb-erp' },
+  { key:'erp_sent',      label:'Đã đẩy sang NextX',       icon:'📤', cls:'sb-erp' },
   { key:'pharmacy_sent', label:'Đã chuyển đến nhà thuốc', icon:'🏪', cls:'sb-pharmacy', extra:'pharmacy' },
   { key:'shipped',       label:'Đã lên vận đơn',          icon:'🚚', cls:'sb-shipped',  extra:'tracking' },
   { key:'delivered',     label:'Đã giao hàng',            icon:'📦', cls:'sb-delivered' },
@@ -3147,8 +3147,8 @@ function renderTrackCurrentOrder() {
         let sub = '';
         if (s.key==='pharmacy_sent' && (isDone||isCur)) {
           const ph = pharmacies.find(p=>p.id===_currentOrderStatus.pharmacy_id);
-          if (ph) sub = `<div class="step-sub">${ph.name.replace(/</g,'&lt;')}${_currentOrderStatus.erp_code?' · ERP: '+_currentOrderStatus.erp_code:''}</div>`;
-          else if (_currentOrderStatus.erp_code) sub = `<div class="step-sub">ERP: ${_currentOrderStatus.erp_code}</div>`;
+          if (ph) sub = `<div class="step-sub">${ph.name.replace(/</g,'&lt;')}${_currentOrderStatus.erp_code?' · NextX: '+_currentOrderStatus.erp_code:''}</div>`;
+          else if (_currentOrderStatus.erp_code) sub = `<div class="step-sub">NextX: ${_currentOrderStatus.erp_code}</div>`;
         }
         if (s.key==='shipped' && (isDone||isCur) && _currentOrderStatus.tracking_code) {
           const sp2 = shippingProviders.find(p=>p.id===_currentOrderStatus.shipping_provider_id);
@@ -3162,7 +3162,6 @@ function renderTrackCurrentOrder() {
             // Current step: editable form + confirm button
             if (s.extra === 'pharmacy') {
               detail = `<div class="step-extra-form" onclick="event.stopPropagation()">
-                <input type="text" id="stepErpCode" value="${_currentOrderStatus.erp_code||''}" placeholder="Mã đơn ERP (tuỳ chọn)">
                 <div style="position:relative">
                   <input type="text" id="stepPharmacySearch" placeholder="Tìm nhà thuốc (tên hoặc mã)..." autocomplete="off"
                     value="${_getPharmDisplay()}"
@@ -3199,7 +3198,6 @@ function renderTrackCurrentOrder() {
               const ph2 = pharmacies.find(p=>p.id===_currentOrderStatus.pharmacy_id);
               if (isEditing) {
                 detail = `<div class="step-extra-form" onclick="event.stopPropagation()">
-                  <input type="text" id="editErpCode" value="${(_currentOrderStatus.erp_code||'').replace(/"/g,'&quot;')}" placeholder="Mã đơn ERP (tuỳ chọn)">
                   <select id="editPharmacyId" style="width:100%">
                     <option value="">— Chọn nhà thuốc —</option>
                     ${pharmacies.map(p=>`<option value="${p.id.replace(/"/g,'&quot;')}" ${_currentOrderStatus.pharmacy_id===p.id?'selected':''}>${(p.code?p.code+' – ':'')+p.name.replace(/</g,'&lt;')}</option>`).join('')}
@@ -3212,7 +3210,7 @@ function renderTrackCurrentOrder() {
               } else {
                 detail = `<div class="step-extra-form" style="background:var(--surface-2);border-radius:6px;padding:8px;gap:3px" onclick="event.stopPropagation()">
                   <div style="font-size:11px;color:var(--text-3)">Nhà thuốc: <strong style="color:var(--text)">${ph2?.name?.replace(/</g,'&lt;')||'—'}</strong></div>
-                  <div style="font-size:11px;color:var(--text-3)">Mã ERP: <strong style="color:var(--text);font-family:var(--mono)">${_currentOrderStatus.erp_code||'—'}</strong></div>
+                  <div style="font-size:11px;color:var(--text-3)">Mã đơn NextX: <strong style="color:var(--text);font-family:var(--mono)">${_currentOrderStatus.erp_code||'—'}</strong></div>
                   ${tsStr}
                   <button class="btn btn-outline btn-sm" style="margin-top:4px;color:var(--red);border-color:var(--red)" onclick="event.stopPropagation();_editingStep='pharmacy_sent';renderTrackCurrentOrder()">Chỉnh sửa</button>
                 </div>`;
@@ -3263,7 +3261,6 @@ function renderTrackCurrentOrder() {
             // Pending step: form to advance to this step
             if (s.extra === 'pharmacy') {
               detail = `<div class="step-extra-form" onclick="event.stopPropagation()">
-                <input type="text" id="stepErpCode" placeholder="Mã đơn ERP (tuỳ chọn)">
                 <div style="position:relative">
                   <input type="text" id="stepPharmacySearch" placeholder="Tìm nhà thuốc (tên hoặc mã)..." autocomplete="off"
                     oninput="filterPharmSearch(this.value)"
@@ -3343,7 +3340,7 @@ function selectPharm(id, code, name) {
 }
 
 async function advanceStatus(key) {
-  // Bước "Đã chuyển sang ERP": đẩy đơn sang NextX, thành công mới chuyển bước
+  // Bước "Đã đẩy sang NextX": đẩy đơn thành công mới chuyển bước
   if (key === 'erp_sent' && !_nextxInfo()) { await pushOrderToNextx(); return; }
   // Kiểm tra tồn kho trước khi chốt đơn
   if (key === 'confirmed') {
@@ -3380,7 +3377,6 @@ async function advanceStatus(key) {
   }
   const extra = {};
   if (key==='pharmacy_sent') {
-    extra.erp_code = document.getElementById('stepErpCode')?.value.trim()||'';
     extra.pharmacy_id = document.getElementById('stepPharmacyId')?.value||'';
   } else if (key==='shipped') {
     extra.shipping_provider_id = document.getElementById('stepShipper')?.value||'';
@@ -3399,9 +3395,8 @@ async function advanceStatus(key) {
 
 async function saveStepEdit(key) {
   if (key === 'pharmacy_sent') {
-    const erp = document.getElementById('editErpCode')?.value?.trim() || '';
     const pharmId = document.getElementById('editPharmacyId')?.value || '';
-    _currentOrderStatus = {..._currentOrderStatus, erp_code: erp, pharmacy_id: pharmId};
+    _currentOrderStatus = {..._currentOrderStatus, pharmacy_id: pharmId};
   } else if (key === 'shipped') {
     const shipId = document.getElementById('editShipper')?.value || '';
     const trackCode = document.getElementById('editTrackCode')?.value?.trim() || '';
@@ -3819,7 +3814,7 @@ function loadTrackOrder(i) {
 function exportOrdersExcel() {
   const list = (window._trackOrdersFiltered||[]).length ? window._trackOrdersFiltered : _trackOrders;
   if (!list.length) { toast('Không có đơn để xuất', 'error'); return; }
-  const rows = [['Mã đơn','Tên đơn','Ngày lập','Người đặt','SĐT người đặt','Người nhận','SĐT người nhận','Địa chỉ','Thanh toán','Tổng tiền','Giảm TT','Giảm Voucher','Điểm Care','Phí VC','Trạng thái','Mã ERP','Nhà thuốc','Nhà vận chuyển','Mã vận đơn','Mã NV','Nhân viên','Ngày giao','Ghi chú']];
+  const rows = [['Mã đơn','Tên đơn','Ngày lập','Người đặt','SĐT người đặt','Người nhận','SĐT người nhận','Địa chỉ','Thanh toán','Tổng tiền','Giảm TT','Giảm Voucher','Điểm Care','Phí VC','Trạng thái','Mã đơn NextX','Nhà thuốc','Nhà vận chuyển','Mã vận đơn','Mã NV','Nhân viên','Ngày giao','Ghi chú']];
   list.forEach(o => {
     const f = o.form||{};
     const s = ORDER_STATUS_FLOW.find(x=>x.key===(o.status||'quoted'));
