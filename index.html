@@ -3142,6 +3142,7 @@ function renderNextxInfoPanel() {
     ${nx.crmContactWarning ? `<div style="font-size:10px;color:var(--amber)">${esc(nx.crmContactWarning)}</div>` : ''}
     ${tsStr}
     <div style="font-size:10px;color:var(--text-3)">Mã này được lưu tại invoice để tham chiếu đơn trên NextX</div>
+    <button class="btn btn-green btn-sm" style="margin-top:5px;justify-content:center" onclick="advanceStatus('erp_sent')">Tiếp tục: lên ERP và báo nhà thuốc</button>
   </div>`;
 }
 
@@ -3170,6 +3171,7 @@ function renderTrackCurrentOrder() {
         const dotCls = isDone?'d-done':isCur?'d-current':'d-pending';
         const lblCls = isDone?'l-done':isCur?'l-current':'l-pending';
         const stepCls = isCur?'s-current':isDone?'s-done':isPend?'s-locked':'';
+        const nextStep = ORDER_STATUS_FLOW[i+1];
 
         // Always-visible summary line for steps with stored data
         let sub = '';
@@ -3374,15 +3376,18 @@ function selectPharm(id, code, name) {
 async function advanceStatus(key) {
   const currentIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === (_currentOrderStatus.status || 'quoted'));
   const targetIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === key);
-  if (targetIdx < 0 || targetIdx !== currentIdx) {
-    const current = ORDER_STATUS_FLOW[currentIdx] || ORDER_STATUS_FLOW[0];
+  const current = ORDER_STATUS_FLOW[currentIdx] || ORDER_STATUS_FLOW[0];
+  if (targetIdx < 0 || targetIdx < currentIdx || targetIdx > currentIdx + 1) {
     if (targetIdx > currentIdx) toast(`Hoàn tất bước "${current.label}" trước khi thao tác bước tiếp theo`, 'error');
     return;
   }
-  // Bước "Đẩy sang NextX": đẩy đơn thành công mới chuyển bước
-  if (key === 'erp_sent' && !_nextxInfo()) { await pushOrderToNextx(); return; }
+  const nextStep = ORDER_STATUS_FLOW[currentIdx + 1];
+  const transitionKey = targetIdx === currentIdx ? nextStep?.key : key;
+  if (!transitionKey) { toast('Đơn đã ở bước cuối', 'info'); return; }
+  // Bước "Đẩy sang NextX": đẩy đơn thành công mới chuyển sang bước nhà thuốc
+  if (current.key === 'erp_sent' && !_nextxInfo()) { await pushOrderToNextx(); return; }
   // Kiểm tra tồn kho trước khi chốt đơn
-  if (key === 'confirmed') {
+  if (transitionKey === 'confirmed') {
     const skusInCart = cart.filter(p => p.sku && !p.promo).map(p => p.sku);
     if (skusInCart.length) {
       let invMap = null;
@@ -3415,20 +3420,20 @@ async function advanceStatus(key) {
     }
   }
   const extra = {};
-  if (key==='pharmacy_sent') {
+  if (current.key==='pharmacy_sent') {
     extra.pharmacy_id = document.getElementById('stepPharmacyId')?.value||'';
-  } else if (key==='shipped') {
+  } else if (current.key==='shipped') {
     extra.shipping_provider_id = document.getElementById('stepShipper')?.value||'';
     extra.tracking_code = document.getElementById('stepTrackCode')?.value.trim()||'';
   }
-  const newTs = {...(_currentOrderStatus.status_timestamps||{}), [key]: new Date().toISOString()};
-  _currentOrderStatus = {..._currentOrderStatus, status:key, ...extra, status_timestamps:newTs};
+  const newTs = {...(_currentOrderStatus.status_timestamps||{}), [transitionKey]: new Date().toISOString()};
+  _currentOrderStatus = {..._currentOrderStatus, status:transitionKey, ...extra, status_timestamps:newTs};
   _hasUnsavedChanges = false;
   _expandedStep = null;
   const saved = await _persistOrderStatus();
   renderTrackCurrentOrder();
   await loadTrackOrders();
-  const s = ORDER_STATUS_FLOW.find(s=>s.key===key);
+  const s = ORDER_STATUS_FLOW.find(s=>s.key===transitionKey);
   if (saved) toast(`Cập nhật: ${s?.label}`, 'success');
 }
 
@@ -3605,7 +3610,7 @@ Tổng dự kiến: ${fmt(built.expected)} ₫ · ${built.payload.items.length} 
     }
     const now = new Date().toISOString();
     const priceMode = res.headers.get('X-NextX-Price-Mode') || 'override';
-    _currentOrderStatus = { ..._currentOrderStatus, status: 'erp_sent', erp_code: j.orderCode || _currentOrderStatus.erp_code || '',
+    _currentOrderStatus = { ..._currentOrderStatus, status: 'pharmacy_sent', erp_code: j.orderCode || _currentOrderStatus.erp_code || '',
       status_timestamps: { ...(_currentOrderStatus.status_timestamps || {}), erp_sent: now,
         _nextx: { orderId: j.orderId, orderCode: j.orderCode, status: j.status, total: j.total, paymentStatus: j.paymentStatus,
                   createdAt: j.createdAt, idempotentReplay: !!j.idempotentReplay, agentCode: built.agentCode,
