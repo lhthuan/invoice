@@ -11,8 +11,10 @@ const NEXTX_DMS = `${NEXTX_ROOT}/dms`;
 const TIMEOUT_MS = 25_000;
 const BRANCH_TTL_MS = 10 * 60_000;
 const EMPLOYEE_TTL_MS = 10 * 60_000;
+const CONTACT_TTL_MS = 10 * 60_000;
 let branchCache = { id: "", at: 0 };
 const employeeCache = new Map();
+const contactCache = new Map();
 
 const json = (obj, status, cors) =>
   new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json; charset=utf-8", ...cors } });
@@ -149,6 +151,119 @@ async function readJsonResponse(res) {
   return { text, data };
 }
 
+function normalizeContactName(value) {
+  return repairUtf8Text(value).replace(/\s+/g, " ").trim().toLocaleLowerCase("vi-VN");
+}
+
+function contactItems(data) {
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.items)) return data.items;
+  if (Array.isArray(data?.data?.items)) return data.data.items;
+  return [];
+}
+
+function contactFromResponse(data) {
+  if (data?.id) return data;
+  if (data?.contact?.id) return data.contact;
+  if (data?.data?.id) return data.data;
+  return null;
+}
+
+function contactResult(contact, customer, created = false) {
+  const wantedName = normalizeContactName(customer.fullName);
+  const actualName = normalizeContactName(contact.fullName);
+  const nameMatches = !wantedName || !actualName || wantedName === actualName;
+  return {
+    crmContactId: contact.id,
+    crmContactName: contact.fullName || "",
+    crmContactPhone: contact.phone || "",
+    crmContactMatch: nameMatches ? "PHONE_AND_NAME" : "PHONE_NAME_MISMATCH",
+    crmContactCreated: created,
+    ...(nameMatches ? {} : {
+      crmContactWarning: `SĐT đã có contact CRM nhưng tên khác: ${contact.fullName || "(không có tên)"}. Đơn dùng contact hiện hữu, không ghi đè CRM.`,
+    }),
+  };
+}
+
+async function lookupContactByPhone(env, customer) {
+  const phone = normalizePhone(customer?.phone);
+  const query = new URLSearchParams({ q: phone, pageNumber: "1", pageSize: "100" });
+  const res = await nextxRoot(env, "GET", `/crm/contacts?${query.toString()}`);
+  const { text, data } = await readJsonResponse(res);
+  if (!res.ok) {
+    return { error: `CRM_CONTACT_LOOKUP_HTTP_${res.status}`, detail: data?.title || data?.detail || text.slice(0, 300) };
+  }
+
+  const matches = contactItems(data).filter((contact) => {
+    const phones = [contact?.phone, contact?.phone2, contact?.phone3]
+      .map(normalizePhone)
+      .filter(Boolean);
+    return phones.includes(phone);
+  });
+  if (matches.length > 1) {
+    return { error: "CRM_CONTACT_PHONE_AMBIGUOUS", detail: `Có ${matches.length} contact CRM cùng SĐT ${phone}` };
+  }
+  return { contact: matches[0] || null };
+}
+
+async function syncCustomerContact(env, customer, deliveryAddress) {
+  const fullName = repairUtf8Text(customer?.fullName || "Khách lẻ").trim() || "Khách lẻ";
+  const phone = normalizePhone(customer?.phone);
+  if (!phone) return { error: "CRM_CONTACT_PHONE_REQUIRED", detail: "Đơn phải có SĐT để tra/tạo contact CRM" };
+
+  const customerData = {
+    fullName,
+    phone,
+    email: repairUtf8Text(customer?.email || "").trim(),
+  };
+  const cacheKey = phone;
+  const cached = contactCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < CONTACT_TTL_MS) {
+    return { info: contactResult(cached.contact, customerData, cached.created) };
+  }
+
+  let found = await lookupContactByPhone(env, customerData);
+  if (found.error) return found;
+  if (found.contact) {
+    const info = contactResult(found.contact, customerData);
+    contactCache.set(cacheKey, { at: Date.now(), contact: found.contact, created: false });
+    return { info };
+  }
+
+  const createBody = {
+    contactType: "INDIVIDUAL",
+    fullName: customerData.fullName,
+    phone: customerData.phone,
+  };
+  if (customerData.email) createBody.email = customerData.email;
+  if (deliveryAddress) createBody.address = repairUtf8Text(deliveryAddress).slice(0, 500);
+
+  const createRes = await nextxRoot(env, "POST", "/crm/contacts", createBody);
+  const createResponse = await readJsonResponse(createRes);
+  if (createRes.ok) {
+    const contact = contactFromResponse(createResponse.data);
+    if (!contact?.id) return { error: "CRM_CONTACT_CREATE_INVALID_RESPONSE", detail: createResponse.text.slice(0, 300) };
+    const info = contactResult(contact, customerData, true);
+    contactCache.set(cacheKey, { at: Date.now(), contact, created: true });
+    return { info };
+  }
+
+  // Hai request chạy đồng thời có thể cùng thấy chưa có contact. Với 409, tra lại
+  // trước khi báo lỗi để không tạo trùng và vẫn dùng contact vừa được tạo.
+  if (createRes.status === 409) {
+    found = await lookupContactByPhone(env, customerData);
+    if (!found.error && found.contact) {
+      const info = contactResult(found.contact, customerData);
+      contactCache.set(cacheKey, { at: Date.now(), contact: found.contact, created: false });
+      return { info };
+    }
+  }
+  return {
+    error: `CRM_CONTACT_CREATE_HTTP_${createRes.status}`,
+    detail: createResponse.data?.title || createResponse.data?.detail || createResponse.text.slice(0, 300),
+  };
+}
+
 /** Tra mã nhân viên invoice sang UUID nhân viên NextX để dùng cho assignedTo. */
 async function resolveEmployee(env, code) {
   const wanted = String(code || "").trim();
@@ -206,10 +321,12 @@ async function assignOrderEmployee(env, order, agentCode) {
   return { assigned: true, employee };
 }
 
-async function finalizeOpenOrder(res, body, env, cors, extraHeaders = {}) {
+async function finalizeOpenOrder(res, body, env, cors, extraHeaders = {}, contactInfo = null) {
   const { text, data } = await readJsonResponse(res);
   if (!res.ok || !body.customFields?.agent_code || !data || typeof data !== "object")
-    return textResponse(text, res.status, cors, extraHeaders);
+    return contactInfo && res.ok && data && typeof data === "object"
+      ? json({ ...data, ...contactInfo }, res.status, { ...cors, ...extraHeaders })
+      : textResponse(text, res.status, cors, extraHeaders);
 
   const agentCode = body.customFields.agent_code;
   const assignment = await assignOrderEmployee(env, data, agentCode);
@@ -219,6 +336,7 @@ async function finalizeOpenOrder(res, body, env, cors, extraHeaders = {}) {
     // và hiển thị rõ rằng cần cấp scope hoặc xử lý gán NV sau.
     return json({
       ...data,
+      ...contactInfo,
       agentCode,
       assignmentApplied: false,
       assignmentError: assignment.error,
@@ -228,6 +346,7 @@ async function finalizeOpenOrder(res, body, env, cors, extraHeaders = {}) {
 
   return json({
     ...data,
+    ...contactInfo,
     agentCode,
     assignedTo: assignment.employee.id,
     assignedToName: assignment.employee.fullName,
@@ -284,8 +403,19 @@ export default {
         if (branch.error) return json({ error: branch.error, available: branch.available }, 502, cors);
         body.branchId = branch.id; // chi nhánh do proxy quyết định, bỏ qua giá trị client gửi
         body = normalizeOrderText(body);
+        const contact = await syncCustomerContact(env, body.customer, body.deliveryAddressLine);
+        if (contact.error) {
+          const status = contact.error === "CRM_CONTACT_PHONE_AMBIGUOUS" ? 409 : 502;
+          return json({
+            error: "CRM_CONTACT_SYNC_REQUIRED",
+            contactSyncError: contact.error,
+            detail: contact.detail || "Không thể tra/tạo contact CRM trước khi đẩy đơn",
+            requiredScopes: ["crm.contacts.view", "crm.contacts.create"],
+          }, status, cors);
+        }
+        const contactInfo = contact.info;
         const res = await nextx(env, "POST", "/orders", body);
-        if (!hasExplicitPrices(body)) return finalizeOpenOrder(res, body, env, cors);
+        if (!hasExplicitPrices(body)) return finalizeOpenOrder(res, body, env, cors, {}, contactInfo);
 
         // API key không có quyền ghi đè giá: thử lại không gửi unitPrice để NextX
         // tự lấy giá niêm yết. Không làm fallback với hàng tặng giá 0 vì sẽ bị tính tiền.
@@ -295,12 +425,12 @@ export default {
           try { firstProblem = JSON.parse(firstText); } catch {}
           if (isPriceOverrideForbidden(res.status, firstProblem) && !hasFreeItems(body)) {
             const catalogRes = await nextx(env, "POST", "/orders", withoutPrices(body));
-            if (catalogRes.ok) return finalizeOpenOrder(catalogRes, body, env, cors, { [PRICE_MODE_HEADER]: "catalog" });
+            if (catalogRes.ok) return finalizeOpenOrder(catalogRes, body, env, cors, { [PRICE_MODE_HEADER]: "catalog" }, contactInfo);
             return forwardUpstream(catalogRes, cors);
           }
           return new Response(firstText, { status: res.status, headers: { "Content-Type": "application/json; charset=utf-8", ...cors } });
         }
-        return finalizeOpenOrder(res, body, env, cors);
+        return finalizeOpenOrder(res, body, env, cors, {}, contactInfo);
       }
 
       return json({ error: "NOT_FOUND" }, 404, cors);
