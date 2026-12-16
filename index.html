@@ -3248,6 +3248,7 @@ function renderTrackCurrentOrder() {
                 <div style="font-size:11px;color:var(--text-3)">Tổng NextX tính: <strong style="color:var(--text);font-family:var(--mono)">${fmt(nx.total||0)} ₫</strong></div>
                 ${nx.priceMode === 'catalog' ? '<div style="font-size:10px;color:var(--amber)">Giá đơn dùng giá niêm yết NextX (API key chưa có quyền ghi đè giá)</div>' : ''}
                 ${nx.agentCode ? `<div style="font-size:11px;color:var(--text-3)">Mã nhân viên: <strong style="color:var(--text);font-family:var(--mono)">${esc(nx.agentCode)}</strong>${nx.assignmentApplied ? ' · Đã gán NextX' : ''}</div>` : ''}
+                ${nx.assignmentSkipped ? '<div style="font-size:10px;color:var(--text-3)">Tạm bỏ qua gán nhân viên NextX</div>' : ''}
                 ${nx.assignedToName ? `<div style="font-size:11px;color:var(--text-3)">NV phụ trách NextX: <strong style="color:var(--text)">${esc(nx.assignedToName)}</strong></div>` : ''}
                 ${nx.assignmentApplied === false ? `<div style="font-size:10px;color:var(--amber)">Đã đẩy đơn nhưng chưa gán NV NextX: ${esc(nx.assignmentErrorDetail || nx.assignmentError || 'cần kiểm tra quyền API')}</div>` : ''}
                 ${nx.crmContactId ? `<div style="font-size:11px;color:var(--text-3)">Contact CRM: <strong style="color:var(--text)">${esc(nx.crmContactName || nx.crmContactId)}</strong>${nx.crmContactCreated ? ' · đã tạo mới' : ''}</div>` : ''}
@@ -3451,6 +3452,9 @@ const _NEXTX_PAY = { 'Tiền mặt':'CASH', 'Chuyển khoản':'BANK_TRANSFER', 
 
 // Đơn vị tính trên báo giá có dấu ("hộp"); NextX/ERP dùng mã không dấu, viết hoa ("HOP")
 const NEXTX_ORDER_SOURCE = 'ZALO_OA';
+// Tạm bỏ qua gán nhân viên qua DMS khi API key chưa được cấp dms.orders.manage.
+// Khi đã cấp quyền, đổi thành true để Worker nhận customFields.agent_code và gán lại người phụ trách.
+const NEXTX_ASSIGN_EMPLOYEE = false;
 
 // Giữ nguyên tiếng Việt khi serialize JSON, đồng thời loại ký tự điều khiển
 // dễ làm NextX hiển thị thành ô vuông/ký tự lạ. Không strip dấu tiếng Việt.
@@ -3495,7 +3499,7 @@ function buildNextxPayload() {
   if (f.carePointPay) noteParts.push('Điểm chăm sóc đã dùng: ' + fmt(f.carePointPay) + ' đ');
   if (f.deliveryDate) noteParts.push('Ngày giao: ' + f.deliveryDate);
   const emp = employees.find(e => e.id === snap.created_by);
-  const agentCode = _nextxText(emp?.agent_code || '');
+  const agentCode = NEXTX_ASSIGN_EMPLOYEE ? _nextxText(emp?.agent_code || '') : '';
   if (emp) noteParts.unshift('NV lập đơn: ' + _nextxText(emp.name) + (agentCode ? ' (' + agentCode + ')' : ''));
   const payload = {
     externalOrderId: snap.id,
@@ -3520,7 +3524,7 @@ function buildNextxPayload() {
   if (discount > 0) payload.discountAmount = discount;
   if (isCod) payload.codAmount = expected;
   if (agentCode) payload.customFields = { agent_code: agentCode }; // NextX bỏ qua nếu cửa hàng chưa tạo trường này
-  return { payload, expected, agentCode, empName: emp?.name || '' };
+  return { payload, expected, agentCode, empName: emp?.name || '', assignmentSkipped: !NEXTX_ASSIGN_EMPLOYEE };
 }
 
 async function pushOrderToNextx() {
@@ -3530,7 +3534,7 @@ async function pushOrderToNextx() {
   if (!NEXTX_PROXY_URL) { toast('Chưa cấu hình địa chỉ proxy NextX', 'error'); return; }
   const built = buildNextxPayload();
   if (built.error) { toast(built.error, 'error'); return; }
-  if (!built.agentCode && !confirm(`Nhân viên lập đơn${built.empName ? ' (' + built.empName + ')' : ''} chưa có Mã Agent.\nVẫn đẩy đơn sang NextX?`)) return;
+  if (NEXTX_ASSIGN_EMPLOYEE && !built.agentCode && !confirm(`Nhân viên lập đơn${built.empName ? ' (' + built.empName + ')' : ''} chưa có Mã Agent.\nVẫn đẩy đơn sang NextX?`)) return;
   if (!confirm(`Đẩy đơn ${orderId} sang NextX?
 Tổng dự kiến: ${fmt(built.expected)} ₫ · ${built.payload.items.length} dòng hàng`)) return;
 
@@ -3570,6 +3574,7 @@ Tổng dự kiến: ${fmt(built.expected)} ₫ · ${built.payload.items.length} 
       status_timestamps: { ...(_currentOrderStatus.status_timestamps || {}), erp_sent: now,
         _nextx: { orderId: j.orderId, orderCode: j.orderCode, status: j.status, total: j.total, paymentStatus: j.paymentStatus,
                   createdAt: j.createdAt, idempotentReplay: !!j.idempotentReplay, agentCode: built.agentCode,
+                  assignmentSkipped: built.assignmentSkipped,
                   assignedTo: j.assignedTo, assignedToName: j.assignedToName, assignmentApplied: j.assignmentApplied,
                   assignmentError: j.assignmentError, assignmentErrorDetail: j.assignmentErrorDetail,
                   crmContactId: j.crmContactId, crmContactName: j.crmContactName, crmContactPhone: j.crmContactPhone,
