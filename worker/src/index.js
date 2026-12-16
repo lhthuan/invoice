@@ -11,9 +11,11 @@ const NEXTX_DMS = `${NEXTX_ROOT}/dms`;
 const TIMEOUT_MS = 25_000;
 const BRANCH_TTL_MS = 10 * 60_000;
 const EMPLOYEE_TTL_MS = 10 * 60_000;
+const CALL_AGENT_TTL_MS = 10 * 60_000;
 const CONTACT_TTL_MS = 10 * 60_000;
 let branchCache = { id: "", at: 0 };
 const employeeCache = new Map();
+const callAgentCache = new Map();
 const contactCache = new Map();
 
 const json = (obj, status, cors) =>
@@ -265,10 +267,48 @@ async function syncCustomerContact(env, customer, deliveryAddress) {
 }
 
 /** Tra mã nhân viên invoice sang UUID nhân viên NextX để dùng cho assignedTo. */
+async function resolveCallAgent(env, code) {
+  const wanted = String(code || "").trim();
+  const key = wanted.toUpperCase();
+  if (!key) return { error: "EMPLOYEE_CODE_EMPTY" };
+  const cached = callAgentCache.get(key);
+  if (cached && Date.now() - cached.at < CALL_AGENT_TTL_MS) return cached.value;
+
+  // Tham số search của call/agents hiện không lọc ổn định theo agentCode,
+  // nên lấy danh sách rồi đối chiếu chính xác mã agentCode ở phía Worker.
+  const res = await nextxRoot(env, "GET", "/call/agents?pageNumber=1&pageSize=100");
+  const { text, data } = await readJsonResponse(res);
+  if (!res.ok) {
+    return { error: `CALL_AGENT_LOOKUP_HTTP_${res.status}`, detail: data?.title || data?.detail || text.slice(0, 300) };
+  }
+
+  const items = Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : []);
+  const matches = items.filter((agent) => String(agent?.agentCode || "").trim().toUpperCase() === key);
+  if (matches.length !== 1) {
+    const value = { error: matches.length ? "CALL_AGENT_CODE_AMBIGUOUS" : "CALL_AGENT_CODE_NOT_FOUND", code: wanted };
+    callAgentCache.set(key, { at: Date.now(), value });
+    return value;
+  }
+
+  const agent = matches[0];
+  const value = {
+    id: agent.id,
+    code: agent.agentCode || wanted,
+    fullName: agent.displayName || "",
+    source: "call_agents",
+  };
+  callAgentCache.set(key, { at: Date.now(), value });
+  return value;
+}
+
 async function resolveEmployee(env, code) {
   const wanted = String(code || "").trim();
   const key = wanted.toUpperCase();
   if (!key) return { error: "EMPLOYEE_CODE_EMPTY" };
+
+  const callAgent = await resolveCallAgent(env, wanted);
+  if (!callAgent.error) return callAgent;
+
   const cached = employeeCache.get(key);
   if (cached && Date.now() - cached.at < EMPLOYEE_TTL_MS) return cached.value;
 

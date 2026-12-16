@@ -10,6 +10,7 @@ NEXTX_BRANCH_NAME = "main"
 # Bí mật (đặt bằng `wrangler secret put`, KHÔNG ghi vào file này):
 #   NEXTX_API_KEY  - khóa Open API của NextX (nxk_...). Cần thêm quyền
 #                    crm.contacts.view + crm.contacts.create để tra/tạo contact,
+#                    call.agents.view để tra mã agent tổng đài,
 #                    hrm.employees.view (hoặc hrm.employees.directory_view) và
 #                    dms.orders.manage để tự gán NV phụ trách.
 #   PUSH_CODE      - mã nhân viên nhập trên app để được phép đẩy đơn
