@@ -8,5 +8,6 @@ NEXTX_BRANCH_NAME = "main"
 # Có thể ghim thẳng UUID chi nhánh để bỏ bước tra cứu: NEXTX_BRANCH_ID = "..."
 
 # Bí mật (đặt bằng `wrangler secret put`, KHÔNG ghi vào file này):
-#   NEXTX_API_KEY  - khóa Open API của NextX (nxk_...)
+#   NEXTX_API_KEY  - khóa Open API của NextX (nxk_...). Cần thêm quyền
+#                    hrm.employees.view và dms.orders.manage để tự gán NV phụ trách.
 #   PUSH_CODE      - mã nhân viên nhập trên app để được phép đẩy đơn

@@ -3246,7 +3246,9 @@ function renderTrackCurrentOrder() {
                 <div style="font-size:11px;color:var(--text-3)">Mã đơn NextX: <strong style="color:var(--text);font-family:var(--mono)">${esc(nx.orderCode)}</strong></div>
                 <div style="font-size:11px;color:var(--text-3)">Trạng thái: <strong style="color:var(--text)">${esc(nx.status)}</strong> · Thanh toán: <strong style="color:var(--text)">${esc(nx.paymentStatus)}</strong></div>
                 <div style="font-size:11px;color:var(--text-3)">Tổng NextX tính: <strong style="color:var(--text);font-family:var(--mono)">${fmt(nx.total||0)} ₫</strong></div>
-                ${nx.agentCode ? `<div style="font-size:11px;color:var(--text-3)">Agent: <strong style="color:var(--text);font-family:var(--mono)">${esc(nx.agentCode)}</strong></div>` : ''}
+                ${nx.priceMode === 'catalog' ? '<div style="font-size:10px;color:var(--amber)">Giá đơn dùng giá niêm yết NextX (API key chưa có quyền ghi đè giá)</div>' : ''}
+                ${nx.agentCode ? `<div style="font-size:11px;color:var(--text-3)">Mã nhân viên: <strong style="color:var(--text);font-family:var(--mono)">${esc(nx.agentCode)}</strong>${nx.assignmentApplied ? ' · Đã gán NextX' : ''}</div>` : ''}
+                ${nx.assignedToName ? `<div style="font-size:11px;color:var(--text-3)">NV phụ trách NextX: <strong style="color:var(--text)">${esc(nx.assignedToName)}</strong></div>` : ''}
                 ${tsStr}
                 <div style="font-size:10px;color:var(--text-3)">Sửa đơn sau khi đẩy sẽ không tự cập nhật bên NextX</div>
               </div>`;
@@ -3445,8 +3447,29 @@ function _nextxInfo() { return _currentOrderStatus.status_timestamps?._nextx || 
 const _NEXTX_PAY = { 'Tiền mặt':'CASH', 'Chuyển khoản':'BANK_TRANSFER', 'QR Pay':'BANK_TRANSFER', 'Quẹt thẻ':'CARD_POS', 'Thu hộ (COD)':'CASH' };
 
 // Đơn vị tính trên báo giá có dấu ("hộp"); NextX/ERP dùng mã không dấu, viết hoa ("HOP")
+const NEXTX_ORDER_SOURCE = 'ZALO_OA';
+
+// Giữ nguyên tiếng Việt khi serialize JSON, đồng thời loại ký tự điều khiển
+// dễ làm NextX hiển thị thành ô vuông/ký tự lạ. Không strip dấu tiếng Việt.
+function _nextxText(v) {
+  return String(v ?? '')
+    .normalize('NFC')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+}
+
+function _nextxPhone(v) {
+  const raw = _nextxText(v);
+  const compact = raw.replace(/[^0-9+]/g, '');
+  if (/^\+84\d{9,10}$/.test(compact)) return '0' + compact.slice(3);
+  if (/^84\d{9,10}$/.test(compact)) return '0' + compact.slice(2);
+  return compact || raw;
+}
+
 function _nextxUnitCode(u) {
-  return String(u).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  return _nextxText(u).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
 }
 
 function buildNextxPayload() {
@@ -3454,21 +3477,23 @@ function buildNextxPayload() {
   const noSku = snap.cart.filter(p => !(p.sku||'').trim());
   if (noSku.length) return { error: 'Có dòng chưa có mã SKU, không đẩy được: ' + noSku.map(p => p.name || '(không tên)').join(', ') };
   if (!snap.cart.length) return { error: 'Đơn chưa có sản phẩm' };
-  const phone = (f.senderPhone || f.receiverPhone || '').trim();
+  const phone = _nextxPhone(f.senderPhone || f.receiverPhone || '');
   if (!phone) return { error: 'Đơn chưa có SĐT khách' };
-  const fullName = (f.senderName || f.receiverName || '').trim() || 'Khách lẻ';
+  const fullName = _nextxText(f.senderName || f.receiverName || '') || 'Khách lẻ';
+  const deliveryAddress = _nextxText(f.address || '').slice(0, 500);
+  if (snap.selectedNotice === 1 && !deliveryAddress) return { error: 'Đơn giao tận nơi chưa có địa chỉ giao hàng' };
   const sub = snap.cart.reduce((s,p) => s + (p.promo ? 0 : p.price*p.qty), 0);
   const discount = Math.min(sub, (f.discountDirect||0) + (f.discountVoucher||0) + (f.carePointPay||0));
   const expected = Math.max(0, sub - discount);
   const isCod = f.paymentMethod === 'Thu hộ (COD)';
   const noteParts = [];
-  if (f.orderNote) noteParts.push(f.orderNote);
+  if (f.orderNote) noteParts.push(_nextxText(f.orderNote));
   if (f.shipFee) noteParts.push('Phí ship tham khảo: ' + fmt(f.shipFee) + ' đ (chưa tính vào đơn)');
   if (f.carePointPay) noteParts.push('Điểm chăm sóc đã dùng: ' + fmt(f.carePointPay) + ' đ');
   if (f.deliveryDate) noteParts.push('Ngày giao: ' + f.deliveryDate);
   const emp = employees.find(e => e.id === snap.created_by);
-  const agentCode = (emp?.agent_code || '').trim();
-  if (emp) noteParts.unshift('NV lập đơn: ' + emp.name + (agentCode ? ' (' + agentCode + ')' : ''));
+  const agentCode = _nextxText(emp?.agent_code || '');
+  if (emp) noteParts.unshift('NV lập đơn: ' + _nextxText(emp.name) + (agentCode ? ' (' + agentCode + ')' : ''));
   const payload = {
     externalOrderId: snap.id,
     customer: { fullName, phone },
@@ -3479,13 +3504,16 @@ function buildNextxPayload() {
       return it;
     }),
     paymentMethod: _NEXTX_PAY[f.paymentMethod] || 'CASH',
+    source: NEXTX_ORDER_SOURCE,
     paidAmount: 0,
-    notes: noteParts.join(' | ').slice(0, 2000),
-    deliveryName: (f.receiverName || fullName).slice(0, 200),
-    deliveryPhone: (f.receiverPhone || phone).trim(),
-    deliveryAddressLine: (f.address || '').slice(0, 500),
+    notes: _nextxText(noteParts.join(' | ')).slice(0, 2000),
+    deliveryName: _nextxText(f.receiverName || fullName).slice(0, 200),
+    deliveryPhone: _nextxPhone(f.receiverPhone || phone),
+    deliveryAddressLine: deliveryAddress,
     orderDate: snap.createdAt
   };
+  // NextX có field riêng cho ngày giao; ghi vào notes chỉ là thông tin phụ.
+  if (f.deliveryDate) payload.expectedDeliveryDate = f.deliveryDate + 'T00:00:00+07:00';
   if (discount > 0) payload.discountAmount = discount;
   if (isCod) payload.codAmount = expected;
   if (agentCode) payload.customFields = { agent_code: agentCode }; // NextX bỏ qua nếu cửa hàng chưa tạo trường này
@@ -3522,22 +3550,29 @@ Tổng dự kiến: ${fmt(built.expected)} ₫ · ${built.payload.items.length} 
       toast('Mã đẩy đơn không đúng', 'error'); return;
     }
     if (!res.ok) {
-      const why = j?.errors ? Object.values(j.errors).flat().join('; ') : (j?.title || j?.error || ('HTTP ' + res.status));
+      const errorCode = String(j?.errorCode || j?.code || j?.error || '').toUpperCase();
+      const why = errorCode === 'PRICE_OVERRIDE_FORBIDDEN'
+        ? 'NextX chưa cấp quyền ghi đè giá cho API key. Đơn có giá tuỳ chỉnh/hàng tặng không thể đẩy tự động — hãy cấp quyền này rồi thử lại.'
+        : (j?.errors ? Object.values(j.errors).flat().join('; ') : (j?.detail || j?.title || j?.error || ('HTTP ' + res.status)));
       console.error('[NextX] lỗi đẩy đơn', res.status, text);
       toast('NextX từ chối: ' + why + (j?.errorCode ? ' (' + j.errorCode + ')' : ''), 'error');
       return;
     }
     try { sessionStorage.setItem(NEXTX_PUSH_CODE_KEY, code); } catch {}
     const now = new Date().toISOString();
+    const priceMode = res.headers.get('X-NextX-Price-Mode') || 'override';
     _currentOrderStatus = { ..._currentOrderStatus, status: 'erp_sent', erp_code: j.orderCode || _currentOrderStatus.erp_code || '',
       status_timestamps: { ...(_currentOrderStatus.status_timestamps || {}), erp_sent: now,
         _nextx: { orderId: j.orderId, orderCode: j.orderCode, status: j.status, total: j.total, paymentStatus: j.paymentStatus,
-                  createdAt: j.createdAt, idempotentReplay: !!j.idempotentReplay, agentCode: built.agentCode, pushedAt: now } } };
+                  createdAt: j.createdAt, idempotentReplay: !!j.idempotentReplay, agentCode: built.agentCode,
+                  assignedTo: j.assignedTo, assignedToName: j.assignedToName, assignmentApplied: !!j.assignmentApplied,
+                  priceMode, pushedAt: now } } };
     _expandedStep = null;
     await _persistOrderStatus();
     loadTrackOrders();
     const diff = Number(j.total) !== built.expected ? ` (NextX tính ${fmt(j.total)} ₫, app ${fmt(built.expected)} ₫ — kiểm tra lại)` : '';
-    toast(`Đã đẩy sang NextX: ${j.orderCode}${diff}`, diff ? 'info' : 'success');
+    const catalogNote = priceMode === 'catalog' ? ' — dùng giá niêm yết NextX vì API key chưa có quyền ghi đè giá' : '';
+    toast(`Đã đẩy sang NextX: ${j.orderCode}${catalogNote}${diff}`, priceMode === 'catalog' || diff ? 'info' : 'success');
   } catch (e) {
     console.error('[NextX] lỗi mạng', e);
     toast('Không gọi được proxy NextX: ' + e.message, 'error');

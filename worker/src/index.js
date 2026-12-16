@@ -5,13 +5,114 @@
  *   GET  /orders/{externalId} xem trạng thái đơn
  *   GET  /branches            danh sách chi nhánh (để kiểm tra cấu hình)
  */
-const NEXTX = "https://api.nextx.vn/api/v1/sales/open";
+const NEXTX_ROOT = "https://api.nextx.vn/api/v1";
+const NEXTX = `${NEXTX_ROOT}/sales/open`;
+const NEXTX_DMS = `${NEXTX_ROOT}/dms`;
 const TIMEOUT_MS = 25_000;
 const BRANCH_TTL_MS = 10 * 60_000;
+const EMPLOYEE_TTL_MS = 10 * 60_000;
 let branchCache = { id: "", at: 0 };
+const employeeCache = new Map();
 
 const json = (obj, status, cors) =>
   new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json; charset=utf-8", ...cors } });
+
+const PRICE_MODE_HEADER = "X-NextX-Price-Mode";
+
+function textResponse(text, status, cors, extraHeaders = {}) {
+  return new Response(text, {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", ...cors, ...extraHeaders },
+  });
+}
+
+async function forwardUpstream(res, cors, extraHeaders = {}) {
+  return textResponse(await res.text(), res.status, cors, extraHeaders);
+}
+
+function hasExplicitPrices(body) {
+  return body.items.some((item) => item && item.unitPrice !== undefined && item.unitPrice !== null);
+}
+
+function hasFreeItems(body) {
+  return body.items.some((item) => Number(item?.unitPrice) === 0);
+}
+
+function isPriceOverrideForbidden(status, problem) {
+  if (status < 400) return false;
+  return JSON.stringify(problem || {}).toUpperCase().includes("PRICE_OVERRIDE_FORBIDDEN");
+}
+
+function withoutPrices(body) {
+  return {
+    ...body,
+    items: body.items.map(({ unitPrice, ...item }) => item),
+  };
+}
+
+// Một số dữ liệu cũ có thể đã bị decode UTF-8 thành Windows-1252 trước khi
+// tới proxy (ví dụ "Nguyá»…n"). Chỉ sửa khi điểm mojibake giảm, tránh đụng
+// vào tiếng Việt hợp lệ hoặc các mã SKU/ID.
+const CP1252_BYTES = {
+  "€": 0x80, "‚": 0x82, "ƒ": 0x83, "„": 0x84, "…": 0x85, "†": 0x86, "‡": 0x87,
+  "ˆ": 0x88, "‰": 0x89, "Š": 0x8a, "‹": 0x8b, "Œ": 0x8c, "Ž": 0x8e,
+  "‘": 0x91, "’": 0x92, "“": 0x93, "”": 0x94, "•": 0x95, "–": 0x96, "—": 0x97,
+  "˜": 0x98, "™": 0x99, "š": 0x9a, "›": 0x9b, "œ": 0x9c, "ž": 0x9e, "Ÿ": 0x9f,
+};
+
+function mojibakeScore(value) {
+  return (String(value).match(/(?:Ã.|Â.|Ä.|Å.|Ð.|Ñ.|â.|[\u00a0-\u00bf]{2}|�)/g) || []).length;
+}
+
+function repairUtf8Text(value) {
+  const clean = String(value ?? "")
+    .normalize("NFC")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+    .replace(/\r\n?/g, "\n");
+  if (mojibakeScore(clean) === 0) return clean;
+
+  const bytes = [];
+  for (const char of clean) {
+    const code = char.codePointAt(0);
+    if (code <= 0xff) bytes.push(code);
+    else if (Object.prototype.hasOwnProperty.call(CP1252_BYTES, char)) bytes.push(CP1252_BYTES[char]);
+    else return clean;
+  }
+  try {
+    const repaired = new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(bytes)).normalize("NFC");
+    return mojibakeScore(repaired) < mojibakeScore(clean) ? repaired : clean;
+  } catch {
+    return clean;
+  }
+}
+
+function normalizePhone(value) {
+  const raw = repairUtf8Text(value).trim();
+  const compact = raw.replace(/[^0-9+]/g, "");
+  if (/^\+84\d{9,10}$/.test(compact)) return `0${compact.slice(3)}`;
+  if (/^84\d{9,10}$/.test(compact)) return `0${compact.slice(2)}`;
+  return compact || raw;
+}
+
+function normalizeOrderText(body) {
+  const result = structuredClone(body);
+  if (result.customer?.phone != null) result.customer.phone = normalizePhone(result.customer.phone);
+  if (result.deliveryPhone != null) result.deliveryPhone = normalizePhone(result.deliveryPhone);
+  const textFields = ["fullName", "email"];
+  for (const key of textFields) {
+    if (result.customer && result.customer[key] != null) result.customer[key] = repairUtf8Text(result.customer[key]);
+  }
+  for (const key of ["notes", "deliveryName", "deliveryAddressLine", "deliveryProvince", "deliveryWard"]) {
+    if (result[key] != null) result[key] = repairUtf8Text(result[key]);
+  }
+  if (Array.isArray(result.items)) {
+    for (const item of result.items) {
+      if (item?.note != null) item.note = repairUtf8Text(item.note);
+      if (item?.unitCode != null) item.unitCode = repairUtf8Text(item.unitCode);
+    }
+  }
+  return result;
+}
 
 function safeEqual(a, b) {
   if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
@@ -20,13 +121,109 @@ function safeEqual(a, b) {
   return diff === 0;
 }
 
-async function nextx(env, method, path, body) {
-  return fetch(`${NEXTX}${path}`, {
+async function nextxRequest(env, base, method, path, body) {
+  return fetch(`${base}${path}`, {
     method,
     headers: { "X-Api-Key": env.NEXTX_API_KEY, "Content-Type": "application/json", Accept: "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
+}
+
+async function nextx(env, method, path, body) {
+  return nextxRequest(env, NEXTX, method, path, body);
+}
+
+async function nextxDms(env, method, path, body) {
+  return nextxRequest(env, NEXTX_DMS, method, path, body);
+}
+
+async function nextxRoot(env, method, path, body) {
+  return nextxRequest(env, NEXTX_ROOT, method, path, body);
+}
+
+async function readJsonResponse(res) {
+  const text = await res.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch {}
+  return { text, data };
+}
+
+/** Tra mã nhân viên invoice sang UUID nhân viên NextX để dùng cho assignedTo. */
+async function resolveEmployee(env, code) {
+  const wanted = String(code || "").trim();
+  const key = wanted.toUpperCase();
+  if (!key) return { error: "EMPLOYEE_CODE_EMPTY" };
+  const cached = employeeCache.get(key);
+  if (cached && Date.now() - cached.at < EMPLOYEE_TTL_MS) return cached.value;
+
+  const query = new URLSearchParams({ search: wanted, status: "ACTIVE", page: "1", pageSize: "100" });
+  const res = await nextxRoot(env, "GET", `/hrm/employees?${query.toString()}`);
+  const { text, data } = await readJsonResponse(res);
+  if (!res.ok) {
+    const value = { error: `EMPLOYEE_LOOKUP_HTTP_${res.status}`, detail: data?.title || data?.detail || text.slice(0, 300) };
+    employeeCache.set(key, { at: Date.now(), value });
+    return value;
+  }
+
+  const items = Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : []);
+  const matches = items.filter((employee) => String(employee?.code ?? employee?.employeeCode ?? "").trim().toUpperCase() === key);
+  if (matches.length !== 1) {
+    const value = { error: matches.length ? "EMPLOYEE_CODE_AMBIGUOUS" : "EMPLOYEE_CODE_NOT_FOUND", code: wanted };
+    employeeCache.set(key, { at: Date.now(), value });
+    return value;
+  }
+
+  const employee = matches[0];
+  const value = {
+    id: employee.id,
+    code: employee.code ?? employee.employeeCode ?? wanted,
+    fullName: employee.fullName ?? employee.name ?? "",
+  };
+  employeeCache.set(key, { at: Date.now(), value });
+  return value;
+}
+
+/** Gán NV phụ trách sau khi Open API tạo đơn, vì CreateOpenApiOrderRequest không có assignedTo. */
+async function assignOrderEmployee(env, order, agentCode) {
+  const orderId = order?.orderId || order?.id;
+  if (!orderId) return { error: "ORDER_ID_MISSING" };
+  const employee = await resolveEmployee(env, agentCode);
+  if (employee.error) return employee;
+
+  const res = await nextxDms(env, "PUT", `/orders/${encodeURIComponent(orderId)}`, { assignedTo: employee.id });
+  const { text, data } = await readJsonResponse(res);
+  if (!res.ok) {
+    return { error: `ORDER_ASSIGN_HTTP_${res.status}`, detail: data?.title || data?.detail || text.slice(0, 300), employee };
+  }
+  return { assigned: true, employee };
+}
+
+async function finalizeOpenOrder(res, body, env, cors, extraHeaders = {}) {
+  const { text, data } = await readJsonResponse(res);
+  if (!res.ok || !body.customFields?.agent_code || !data || typeof data !== "object")
+    return textResponse(text, res.status, cors, extraHeaders);
+
+  const agentCode = body.customFields.agent_code;
+  const assignment = await assignOrderEmployee(env, data, agentCode);
+  if (assignment.error) {
+    return json({
+      error: "NEXTX_AGENT_ASSIGNMENT_FAILED",
+      errorCode: assignment.error,
+      detail: assignment.detail || `Không tìm thấy/không gán được mã nhân viên ${agentCode}`,
+      agentCode,
+      orderCode: data.orderCode,
+      orderId: data.orderId,
+    }, 502, { ...cors, ...extraHeaders });
+  }
+
+  return json({
+    ...data,
+    agentCode,
+    assignedTo: assignment.employee.id,
+    assignedToName: assignment.employee.fullName,
+    assignmentApplied: true,
+  }, res.status, { ...cors, ...extraHeaders });
 }
 
 /** Chi nhánh nhận đơn: ưu tiên UUID ghim sẵn, nếu không thì tìm theo mã/tên (mặc định "main"). */
@@ -48,7 +245,7 @@ export default {
     const origin = req.headers.get("Origin") || "";
     const allowed = String(env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
     const cors = allowed.includes(origin)
-      ? { "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Headers": "Content-Type, X-Push-Code", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", Vary: "Origin" }
+      ? { "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Headers": "Content-Type, X-Push-Code", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Expose-Headers": PRICE_MODE_HEADER, Vary: "Origin" }
       : {};
 
     if (req.method === "OPTIONS") return new Response(null, { status: cors["Access-Control-Allow-Origin"] ? 204 : 403, headers: cors });
@@ -77,8 +274,24 @@ export default {
         const branch = await resolveBranchId(env);
         if (branch.error) return json({ error: branch.error, available: branch.available }, 502, cors);
         body.branchId = branch.id; // chi nhánh do proxy quyết định, bỏ qua giá trị client gửi
+        body = normalizeOrderText(body);
         const res = await nextx(env, "POST", "/orders", body);
-        return new Response(await res.text(), { status: res.status, headers: { "Content-Type": "application/json; charset=utf-8", ...cors } });
+        if (!hasExplicitPrices(body)) return finalizeOpenOrder(res, body, env, cors);
+
+        // API key không có quyền ghi đè giá: thử lại không gửi unitPrice để NextX
+        // tự lấy giá niêm yết. Không làm fallback với hàng tặng giá 0 vì sẽ bị tính tiền.
+        if (res.status >= 400) {
+          const firstText = await res.text();
+          let firstProblem = null;
+          try { firstProblem = JSON.parse(firstText); } catch {}
+          if (isPriceOverrideForbidden(res.status, firstProblem) && !hasFreeItems(body)) {
+            const catalogRes = await nextx(env, "POST", "/orders", withoutPrices(body));
+            if (catalogRes.ok) return finalizeOpenOrder(catalogRes, body, env, cors, { [PRICE_MODE_HEADER]: "catalog" });
+            return forwardUpstream(catalogRes, cors);
+          }
+          return new Response(firstText, { status: res.status, headers: { "Content-Type": "application/json; charset=utf-8", ...cors } });
+        }
+        return finalizeOpenOrder(res, body, env, cors);
       }
 
       return json({ error: "NOT_FOUND" }, 404, cors);
