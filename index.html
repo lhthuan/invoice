@@ -3384,7 +3384,7 @@ async function advanceStatus(key) {
   const nextStep = ORDER_STATUS_FLOW[currentIdx + 1];
   const transitionKey = targetIdx === currentIdx ? nextStep?.key : key;
   if (!transitionKey) { toast('Đơn đã ở bước cuối', 'info'); return; }
-  // Bước "Đẩy sang NextX": đẩy đơn thành công mới chuyển sang bước nhà thuốc
+  // Bước "Đẩy sang NextX": đẩy đơn thành công mới hoàn tất bước này
   if (current.key === 'erp_sent' && !_nextxInfo()) { await pushOrderToNextx(); return; }
   // Kiểm tra tồn kho trước khi chốt đơn
   if (transitionKey === 'confirmed') {
@@ -3610,7 +3610,7 @@ Tổng dự kiến: ${fmt(built.expected)} ₫ · ${built.payload.items.length} 
     }
     const now = new Date().toISOString();
     const priceMode = res.headers.get('X-NextX-Price-Mode') || 'override';
-    _currentOrderStatus = { ..._currentOrderStatus, status: 'pharmacy_sent', erp_code: j.orderCode || _currentOrderStatus.erp_code || '',
+    _currentOrderStatus = { ..._currentOrderStatus, status: 'erp_sent', erp_code: j.orderCode || _currentOrderStatus.erp_code || '',
       status_timestamps: { ...(_currentOrderStatus.status_timestamps || {}), erp_sent: now,
         _nextx: { orderId: j.orderId, orderCode: j.orderCode, status: j.status, total: j.total, paymentStatus: j.paymentStatus,
                   createdAt: j.createdAt, idempotentReplay: !!j.idempotentReplay, agentCode: built.agentCode,
