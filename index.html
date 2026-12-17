@@ -480,6 +480,25 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
 .step-extra-form input,.step-extra-form select{font-size:12px;padding:5px 8px;border:1.5px solid var(--border);border-radius:6px;font-family:var(--font);color:var(--text);background:#fff;outline:none;width:100%}
 .step-extra-form input:focus,.step-extra-form select:focus{border-color:var(--green-mid)}
 
+/* NextX delivery log */
+.nextx-log{margin-top:8px;padding:8px 7px 6px;border:1px solid var(--border-light);border-radius:6px;background:#fff}
+.nextx-log-head{display:flex;flex-direction:column;align-items:flex-end;gap:2px;margin-bottom:7px;text-align:right}
+.nextx-log-carrier,.nextx-log-code{font-size:10px;color:var(--text-3);line-height:1.25;overflow-wrap:anywhere}
+.nextx-log-code{color:var(--text-2)}
+.nextx-timeline{display:flex;flex-direction:column;gap:0}
+.nextx-event{display:grid;grid-template-columns:53px 12px minmax(0,1fr);column-gap:7px;min-height:37px;position:relative}
+.nextx-event-time{font-size:9px;color:var(--text-3);line-height:1.25;text-align:right;padding-top:1px;overflow-wrap:anywhere}
+.nextx-event-axis{position:relative;display:flex;justify-content:center}
+.nextx-event-axis::before{content:"";position:absolute;top:0;bottom:-1px;width:1px;background:var(--border)}
+.nextx-event:last-child .nextx-event-axis::before{bottom:50%}
+.nextx-event-dot{position:relative;z-index:1;width:9px;height:9px;margin-top:2px;border-radius:50%;background:var(--border);box-shadow:0 0 0 2px #fff}
+.nextx-event.current .nextx-event-dot{background:var(--green)}
+.nextx-event.current .nextx-event-title{color:var(--green);font-weight:700}
+.nextx-event-body{min-width:0;padding-bottom:8px}
+.nextx-event-title{font-size:10.5px;font-weight:600;color:var(--text);line-height:1.25;overflow-wrap:anywhere}
+.nextx-event-desc{font-size:9.5px;color:var(--text-3);line-height:1.3;margin-top:1px;overflow-wrap:anywhere}
+.nextx-log-note{font-size:9.5px;color:var(--text-3);font-style:italic;line-height:1.3;margin:1px 0 0 72px}
+
 /* Track filter inputs */
 .track-filter-row{display:flex;gap:5px;margin-bottom:5px}
 .track-filter-row input[type=date],.track-filter-row select{font-size:11.5px;padding:5px 7px;border:1.5px solid var(--border);border-radius:6px;font-family:var(--font);color:var(--text);background:#fff;outline:none;min-width:0;flex:1;width:50%}
@@ -3168,8 +3187,6 @@ function renderTrackCurrentOrder() {
   const curIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === (_currentOrderStatus.status||'quoted'));
   const statusObj = ORDER_STATUS_FLOW[curIdx] || ORDER_STATUS_FLOW[0];
   const nxTrack = _nextxInfo();
-  const nxTrackStatus = nxTrack ? String(nxTrack.status || '—').replace(/</g,'&lt;') : '';
-  const nxTrackDelivery = nxTrack?.deliveryStatus ? String(nxTrack.deliveryStatus).replace(/</g,'&lt;') : '';
   // Auto-expand current step on first render
   if (_expandedStep === null) _expandedStep = statusObj.key;
 
@@ -3354,7 +3371,7 @@ function renderTrackCurrentOrder() {
       }).join('')}
     </div>
     ${nxTrack ? `<div style="margin-top:8px;padding-top:7px;border-top:1px solid var(--border-light)">
-      <div style="font-size:10.5px;color:var(--text-3);margin-bottom:2px">Trạng thái NextX: <strong style="color:var(--text)">${nxTrackStatus}</strong>${nxTrackDelivery ? ` · Giao hàng: <strong style="color:var(--text)">${nxTrackDelivery}</strong>` : ''}</div>
+      ${renderNextxTimeline(nxTrack)}
       ${renderNextxRefreshButton()}
     </div>` : ''}`;
 }
@@ -3531,6 +3548,81 @@ function _nextxShipmentLabel(shipment) {
     .filter(Boolean).join(' · ');
 }
 
+function _nextxShipmentParts(shipment) {
+  if (!shipment) return { carrier: '', tracking: '', label: '' };
+  if (typeof shipment === 'string') return { carrier: '', tracking: shipment, label: shipment };
+  const carrier = shipment.carrierName || shipment.providerName || shipment.carrier || shipment.name || '';
+  const tracking = shipment.trackingCode || shipment.trackingNumber || shipment.code || '';
+  return { carrier: String(carrier), tracking: String(tracking), label: [carrier, tracking].filter(Boolean).join(' · ') };
+}
+
+function _nextxTimelineTime(value) {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value) : fmtDateTime(date);
+}
+
+function _nextxTimelineEvents(nx) {
+  const rawHistory = [nx.statusHistory, nx.history, nx.timeline].find(Array.isArray);
+  if (rawHistory?.length) {
+    return rawHistory.map((item, index) => {
+      if (typeof item === 'string') return { time: '', title: item, desc: '', current: index === rawHistory.length - 1 };
+      const event = item || {};
+      return {
+        time: event.occurredAt || event.createdAt || event.timestamp || event.updatedAt || '',
+        title: event.title || event.label || event.statusName || event.status || event.name || 'Cập nhật trạng thái',
+        desc: event.description || event.message || event.note || event.detail || '',
+        current: event.current === true || index === rawHistory.length - 1
+      };
+    });
+  }
+
+  // The open-order response currently exposes the current snapshot, not a full event history.
+  // Keep the timeline honest: derive only the mốc that are present in that response.
+  const events = [];
+  if (nx.createdAt) {
+    events.push({ time: nx.createdAt, title: 'Đã tạo đơn trên NextX', desc: nx.orderCode ? `Mã đơn: ${nx.orderCode}` : '' });
+  }
+  if (nx.status || nx.paymentStatus || nx.deliveryStatus) {
+    const details = [
+      nx.paymentStatus ? `Thanh toán: ${nx.paymentStatus}` : '',
+      nx.deliveryStatus ? `Giao hàng: ${nx.deliveryStatus}` : ''
+    ].filter(Boolean).join(' · ');
+    events.push({ time: nx.updatedAt || nx.createdAt, title: nx.status ? `Trạng thái đơn: ${nx.status}` : 'Cập nhật đơn hàng', desc: details });
+  }
+  if (nx.deliveredAt) {
+    events.push({ time: nx.deliveredAt, title: 'Đã giao', desc: 'NextX ghi nhận đã giao hàng' });
+  }
+  return events.map((event, index) => ({ ...event, current: index === events.length - 1 }));
+}
+
+function renderNextxTimeline(nx) {
+  const esc = value => String(value ?? '').replace(/</g, '&lt;');
+  const parts = _nextxShipmentParts(nx.shipment);
+  const rawHistory = [nx.statusHistory, nx.history, nx.timeline].find(Array.isArray);
+  const events = _nextxTimelineEvents(nx);
+  const head = parts.carrier
+    ? `<div class="nextx-log-carrier">${esc(parts.carrier)}</div>`
+    : '<div class="nextx-log-carrier">NextX</div>';
+  const code = parts.tracking
+    ? `<div class="nextx-log-code">Mã vận đơn: ${esc(parts.tracking)}</div>`
+    : `<div class="nextx-log-code">Mã đơn NextX: ${esc(nx.orderCode || '—')}</div>`;
+  const eventHtml = events.length ? events.map(event => `<div class="nextx-event${event.current ? ' current' : ''}">
+      <div class="nextx-event-time">${esc(_nextxTimelineTime(event.time))}</div>
+      <div class="nextx-event-axis"><span class="nextx-event-dot"></span></div>
+      <div class="nextx-event-body">
+        <div class="nextx-event-title">${esc(event.title)}</div>
+        ${event.desc ? `<div class="nextx-event-desc">${esc(event.desc)}</div>` : ''}
+      </div>
+    </div>`).join('') : '<div class="nextx-log-note">NextX chưa trả mốc trạng thái nào.</div>';
+  const note = rawHistory?.length ? '' : '<div class="nextx-log-note">Nhật ký hiển thị theo dữ liệu NextX hiện có.</div>';
+  return `<div class="nextx-log" onclick="event.stopPropagation()">
+    <div class="nextx-log-head">${head}${code}</div>
+    <div class="nextx-timeline">${eventHtml}</div>
+    ${note}
+  </div>`;
+}
+
 async function refreshNextxStatus() {
   const nx = _nextxInfo();
   if (!nx) { toast('Đơn chưa có mã NextX để cập nhật trạng thái', 'error'); return; }
@@ -3566,6 +3658,7 @@ async function refreshNextxStatus() {
           deliveryStatus: j.deliveryStatus,
           deliveredAt: j.deliveredAt,
           shipment: j.shipment,
+          statusHistory: j.statusHistory || j.history || j.timeline || nx.statusHistory || [],
           updatedAt: j.updatedAt,
           lastCheckedAt: checkedAt,
           statusCheckedAt: checkedAt
@@ -3718,6 +3811,7 @@ Tổng dự kiến: ${fmt(built.expected)} ₫ · ${built.payload.items.length} 
                   crmContactId: j.crmContactId, crmContactName: j.crmContactName, crmContactPhone: j.crmContactPhone,
                   crmContactMatch: j.crmContactMatch, crmContactCreated: !!j.crmContactCreated,
                   crmContactWarning: j.crmContactWarning,
+                  statusHistory: j.statusHistory || j.history || j.timeline || [],
                   priceMode, pushedAt: now } } };
     _expandedStep = null;
     await _persistOrderStatus();
