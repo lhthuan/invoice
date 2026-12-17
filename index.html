@@ -2840,6 +2840,7 @@ window.addEventListener('DOMContentLoaded', async()=>{ const id=await makeECMId(
 async function newOrder(){
   if(cart.length && !confirm('Tạo đơn mới sẽ xoá đơn hiện tại?'))return;
   cart=[]; orderId='…'; _isNewOrder=true; _orderCreatedAt=new Date().toISOString(); _orderSavedAt='';
+  _expandedStep = null; _editingStep = null;
   ['senderName','senderPhone','receiverName','receiverPhone','address','orderNote']
     .forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
   document.getElementById('deliveryDate').value=new Date(Date.now()+2*86400000).toISOString().split('T')[0];
@@ -3311,6 +3312,10 @@ function toggleStepExpand(key, event) {
   if (event && event.target.closest('button,input,select')) return;
   const currentIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === (_currentOrderStatus.status || 'quoted'));
   const stepIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === key);
+  if (stepIdx > 0 && !_orderSavedAt) {
+    toast('Hãy lưu đơn trước khi thao tác bước này', 'info');
+    return;
+  }
   if (stepIdx > currentIdx + 1 && !(key === 'reconciled' && _nextxIsPaid(_nextxInfo()))) return;
   if (_expandedStep !== key) _editingStep = null;
   _expandedStep = (_expandedStep === key) ? null : key;
@@ -3374,15 +3379,14 @@ function renderTrackCurrentOrder() {
     el.innerHTML = '<div style="color:var(--text-3);font-size:12px;text-align:center;padding:10px 0">Chưa tải đơn nào</div>';
     return;
   }
-  const curIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === (_currentOrderStatus.status||'quoted'));
-  const statusObj = ORDER_STATUS_FLOW[curIdx] || ORDER_STATUS_FLOW[0];
+  // status is the last completed step; the next step is the only actionable step.
+  const completedIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === (_currentOrderStatus.status||'quoted'));
+  const statusObj = ORDER_STATUS_FLOW[completedIdx] || ORDER_STATUS_FLOW[0];
+  const actionIdx = Math.min(ORDER_STATUS_FLOW.length - 1, completedIdx + 1);
   const nxTrack = _nextxInfo();
   const statusLabel = statusObj.paymentStatus
     ? `Trạng thái thanh toán: ${_nextxPaymentLabel(nxTrack?.paymentStatus)}`
     : statusObj.label;
-  // Auto-expand current step on first render
-  if (_expandedStep === null) _expandedStep = statusObj.key;
-
   el.innerHTML = `
     <div style="font-family:var(--mono);font-size:12px;font-weight:700;color:var(--green);margin-bottom:2px">${orderId}</div>
     <div style="font-size:11.5px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:6px">${(recName||'Đơn chưa đặt tên').replace(/</g,'&lt;')}</div>
@@ -3391,13 +3395,12 @@ function renderTrackCurrentOrder() {
       ${ORDER_STATUS_FLOW.map((s,i) => {
         const isPayment = !!s.paymentStatus;
         const paymentDone = isPayment && _nextxIsPaid(nxTrack);
-        const isDone = isPayment ? paymentDone : i < curIdx;
-        const isCur = isPayment ? (!paymentDone && i === curIdx) : i === curIdx;
-        const isPend = isPayment ? !paymentDone && i !== curIdx : i > curIdx;
-        const isNext = !isDone && i === curIdx + 1;
-        const canExpand = i <= curIdx + 1 || (isPayment && paymentDone);
+        const isDone = isPayment ? paymentDone : i <= completedIdx;
+        const isCur = isPayment ? (!paymentDone && i === actionIdx) : i === actionIdx;
+        const isPend = isPayment ? !paymentDone && i !== actionIdx : i > actionIdx;
+        const canExpand = i <= actionIdx || (isPayment && paymentDone);
         const isExp  = canExpand && _expandedStep === s.key;
-        const isAction = isCur || (isNext && isExp);
+        const isAction = isCur;
         const dotCls = isDone?'d-done':isAction?'d-current':'d-pending';
         const lblCls = isDone?'l-done':isAction?'l-current':'l-pending';
         const stepCls = isAction?'s-current':isDone?'s-done':isPend?'s-locked':'';
@@ -3647,10 +3650,14 @@ async function advanceStatus(key) {
   const nextStep = ORDER_STATUS_FLOW[currentIdx + 1];
   const transitionKey = targetIdx === currentIdx ? nextStep?.key : key;
   if (!transitionKey) { toast('Đơn đã ở bước cuối', 'info'); return; }
+  if (!_orderSavedAt) {
+    toast('Hãy lưu đơn trước khi xác nhận bước này', 'error');
+    return;
+  }
   // Tuyệt đối không ghi trạng thái bước 3 trước khi API NextX trả thành công.
   // Điều này cũng chặn nút còn sót từ giao diện/cache cũ tự chuyển trạng thái.
   if (transitionKey === 'erp_sent' && !_nextxInfo()) { await pushOrderToNextx(); return; }
-  if (current.key === 'pharmacy_sent' && !(document.getElementById('stepPharmacyId')?.value || _currentOrderStatus.pharmacy_id)) {
+  if (transitionKey === 'pharmacy_sent' && !(document.getElementById('stepPharmacyId')?.value || _currentOrderStatus.pharmacy_id)) {
     toast('Hãy chọn nhà thuốc/chi nhánh trước khi xác nhận bước này', 'error');
     return;
   }
@@ -3688,9 +3695,9 @@ async function advanceStatus(key) {
     }
   }
   const extra = {};
-  if (current.key==='pharmacy_sent') {
+  if (transitionKey==='pharmacy_sent') {
     extra.pharmacy_id = document.getElementById('stepPharmacyId')?.value||'';
-  } else if (current.key==='shipped') {
+  } else if (transitionKey==='shipped') {
     extra.shipping_provider_id = document.getElementById('stepShipper')?.value||'';
     extra.tracking_code = document.getElementById('stepTrackCode')?.value.trim()||'';
   }
