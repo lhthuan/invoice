@@ -4469,13 +4469,15 @@ function renderTrackList(list) {
     const isActive = o.id === orderId;
     const emp = employees.find(e=>e.id===o.created_by);
     const empShort = emp ? emp.name.trim().split(/\s+/).slice(-2).join(' ') + (empCode(emp) ? ' · ' + empCode(emp) : '') : '';
-    const empTag = empShort ? `<span style="font-size:10px;color:var(--text-3);white-space:nowrap">${empShort.replace(/</g,'&lt;')}</span>` : '';
+    const empTag = empShort ? `<span style="font-size:10px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0">${empShort.replace(/</g,'&lt;')}</span>` : '';
     return `<div class="track-order-item ${isActive?'trk-active':''}" onclick="loadTrackOrder(${i})">
-      <div class="track-item-id">${o.id}</div>
+      <div class="track-item-id" style="display:flex;align-items:center;gap:5px;min-width:0">
+        <span style="flex-shrink:0">${o.id}</span>${empTag}
+      </div>
       <div class="track-item-name">${disp}</div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap">
-        <div style="display:flex;align-items:center;gap:4px">${empTag}<span class="sbadge ${s.cls}">${s.icon} ${s.label}</span></div>
-        <span style="font-size:10px;color:var(--text-3)">${(o.createdAt||o.savedAt)?fmtDateTime(new Date(o.createdAt||o.savedAt)):''}</span>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;min-width:0">
+        <span class="sbadge ${s.cls}" style="min-width:0;overflow:hidden;text-overflow:ellipsis">${s.icon} ${s.label}</span>
+        <span style="font-size:10px;color:var(--text-3);white-space:nowrap;flex-shrink:0">${(o.createdAt||o.savedAt)?fmtDateTime(new Date(o.createdAt||o.savedAt)):''}</span>
       </div>
     </div>`;
   }).join('');
