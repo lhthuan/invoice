@@ -435,7 +435,25 @@ export default {
       const one = url.pathname.match(/^\/orders\/([^/]{1,100})$/);
       if (req.method === "GET" && one) {
         const res = await nextx(env, "GET", `/orders/${encodeURIComponent(decodeURIComponent(one[1]))}`);
-        return new Response(await res.text(), { status: res.status, headers: { "Content-Type": "application/json; charset=utf-8", ...cors } });
+        const text = await res.text();
+        let detail;
+        try { detail = JSON.parse(text); } catch {}
+        if (!res.ok || !detail?.orderId) {
+          return new Response(text, { status: res.status, headers: { "Content-Type": "application/json; charset=utf-8", ...cors } });
+        }
+
+        // Open API trả snapshot hiện tại; nhật ký chuyển trạng thái nằm ở endpoint sales thường.
+        // Gộp hai nguồn để invoice có thể hiển thị mốc DRAFT → CONFIRMED trong cùng một lần cập nhật.
+        const historyRes = await nextxRoot(env, "GET", `/sales/orders/${encodeURIComponent(detail.orderId)}/status-history`);
+        if (!historyRes.ok) {
+          return json({ ...detail, statusHistory: [] }, res.status, cors);
+        }
+        let statusHistory = [];
+        try {
+          const history = await historyRes.json();
+          statusHistory = Array.isArray(history) ? history : [];
+        } catch {}
+        return json({ ...detail, statusHistory }, res.status, cors);
       }
 
       if (req.method === "PUT" && one) {

@@ -3402,7 +3402,7 @@ function renderNextxInfoPanel() {
   return `<div class="step-extra-form" style="background:var(--surface-2);border-radius:6px;padding:8px;gap:3px" onclick="event.stopPropagation()">
     <div style="font-size:11px;color:var(--green);font-weight:700">✓ Đẩy sang NextX thành công</div>
     <div style="font-size:11px;color:var(--text-3)">Mã đơn NextX: <strong style="color:var(--text);font-family:var(--mono)">${esc(nx.orderCode)}</strong></div>
-    <div style="font-size:11px;color:var(--text-3)">Trạng thái: <strong style="color:var(--text)">${esc(nx.status)}</strong> · Thanh toán: <strong style="color:var(--text)">${esc(nx.paymentStatus)}</strong></div>
+    <div style="font-size:11px;color:var(--text-3)">Trạng thái: <strong style="color:var(--text)">${esc(_nextxStatusLabel(nx.status))}</strong> · Thanh toán: <strong style="color:var(--text)">${esc(nx.paymentStatus)}</strong></div>
     ${nx.deliveryStatus ? `<div style="font-size:11px;color:var(--text-3)">Giao hàng NextX: <strong style="color:var(--text)">${esc(nx.deliveryStatus)}</strong></div>` : ''}
     ${shipment ? `<div style="font-size:11px;color:var(--text-3)">Vận chuyển: <strong style="color:var(--text)">${esc(shipment)}</strong></div>` : ''}
     <div style="font-size:11px;color:var(--text-3)">Tổng NextX tính: <strong style="color:var(--text);font-family:var(--mono)">${fmt(nx.total||0)} ₫</strong></div>
@@ -3574,7 +3574,7 @@ function renderTrackCurrentOrder() {
               detail = `<div class="step-extra-form" style="background:var(--surface-2);border-radius:6px;padding:8px;gap:3px" onclick="event.stopPropagation()">
                 <div style="font-size:11px;color:var(--green);font-weight:700">✓ Đẩy sang NextX thành công</div>
                 <div style="font-size:11px;color:var(--text-3)">Mã đơn NextX: <strong style="color:var(--text);font-family:var(--mono)">${esc(nx.orderCode)}</strong></div>
-                <div style="font-size:11px;color:var(--text-3)">Trạng thái: <strong style="color:var(--text)">${esc(nx.status)}</strong> · Thanh toán: <strong style="color:var(--text)">${esc(nx.paymentStatus)}</strong></div>
+                <div style="font-size:11px;color:var(--text-3)">Trạng thái: <strong style="color:var(--text)">${esc(_nextxStatusLabel(nx.status))}</strong> · Thanh toán: <strong style="color:var(--text)">${esc(nx.paymentStatus)}</strong></div>
                 ${nx.deliveryStatus ? `<div style="font-size:11px;color:var(--text-3)">Giao hàng NextX: <strong style="color:var(--text)">${esc(nx.deliveryStatus)}</strong></div>` : ''}
                 ${shipment ? `<div style="font-size:11px;color:var(--text-3)">Vận chuyển: <strong style="color:var(--text)">${esc(shipment)}</strong></div>` : ''}
                 <div style="font-size:11px;color:var(--text-3)">Tổng NextX tính: <strong style="color:var(--text);font-family:var(--mono)">${fmt(nx.total||0)} ₫</strong></div>
@@ -3837,16 +3837,35 @@ function _nextxTimelineTime(value) {
   return Number.isNaN(date.getTime()) ? String(value) : fmtDateTime(date);
 }
 
+function _nextxStatusLabel(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return 'Chưa có dữ liệu';
+  const key = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[ -]+/g, '_');
+  const labels = {
+    DRAFT: 'Đang lên đơn',
+    CONFIRMED: 'Đã xác nhận',
+    PROCESSING: 'Đang xử lý',
+    COMPLETED: 'Đã hoàn tất',
+    CANCELLED: 'Đã hủy',
+    CANCELED: 'Đã hủy',
+    RETURNED: 'Đã trả hàng'
+  };
+  return labels[key] || raw;
+}
+
 function _nextxTimelineEvents(nx) {
   const rawHistory = [nx.statusHistory, nx.history, nx.timeline].find(Array.isArray);
   if (rawHistory?.length) {
     return rawHistory.map((item, index) => {
       if (typeof item === 'string') return { time: '', title: item, desc: '', current: index === rawHistory.length - 1 };
       const event = item || {};
+      const oldStatus = event.oldStatus || event.fromStatus || '';
+      const newStatus = event.newStatus || event.toStatus || '';
+      const transition = [oldStatus ? _nextxStatusLabel(oldStatus) : '', newStatus ? _nextxStatusLabel(newStatus) : ''].filter(Boolean).join(' → ');
       return {
-        time: event.occurredAt || event.createdAt || event.timestamp || event.updatedAt || '',
-        title: event.title || event.label || event.statusName || event.status || event.name || 'Cập nhật trạng thái',
-        desc: event.description || event.message || event.note || event.detail || '',
+        time: event.occurredAt || event.changedAt || event.createdAt || event.timestamp || event.updatedAt || '',
+        title: event.title || event.label || event.statusName || (newStatus ? `Trạng thái đơn: ${_nextxStatusLabel(newStatus)}` : '') || event.status || event.name || 'Cập nhật trạng thái',
+        desc: event.description || event.message || event.note || event.detail || transition,
         current: event.current === true || index === rawHistory.length - 1
       };
     });
@@ -3863,7 +3882,7 @@ function _nextxTimelineEvents(nx) {
       nx.paymentStatus ? `Thanh toán: ${nx.paymentStatus}` : '',
       nx.deliveryStatus ? `Giao hàng: ${nx.deliveryStatus}` : ''
     ].filter(Boolean).join(' · ');
-    events.push({ time: nx.updatedAt || nx.createdAt, title: nx.status ? `Trạng thái đơn: ${nx.status}` : 'Cập nhật đơn hàng', desc: details });
+    events.push({ time: nx.updatedAt || nx.createdAt, title: nx.status ? `Trạng thái đơn: ${_nextxStatusLabel(nx.status)}` : 'Cập nhật đơn hàng', desc: details });
   }
   if (nx.deliveredAt) {
     events.push({ time: nx.deliveredAt, title: 'Đã giao', desc: 'NextX ghi nhận đã giao hàng' });
