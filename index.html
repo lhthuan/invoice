@@ -3128,10 +3128,15 @@ function renderNextxInfoPanel() {
   const esc = v => String(v ?? '').replace(/</g,'&lt;');
   const ts = _currentOrderStatus.status_timestamps?.erp_sent;
   const tsStr = ts ? `<div style="font-size:10px;color:var(--text-3);margin-top:3px">🕐 ${fmtDateTime(new Date(ts))}</div>` : '';
+  const shipment = _nextxShipmentLabel(nx.shipment);
+  const nextxUpdatedStr = nx.updatedAt ? `<div style="font-size:10px;color:var(--text-3)">NextX cập nhật: ${fmtDateTime(new Date(nx.updatedAt))}</div>` : '';
+  const checkedStr = nx.lastCheckedAt ? `<div style="font-size:10px;color:var(--text-3)">Đã kiểm tra: ${fmtDateTime(new Date(nx.lastCheckedAt))}</div>` : '';
   return `<div class="step-extra-form" style="background:var(--surface-2);border-radius:6px;padding:8px;gap:3px" onclick="event.stopPropagation()">
     <div style="font-size:11px;color:var(--green);font-weight:700">✓ Đẩy sang NextX thành công</div>
     <div style="font-size:11px;color:var(--text-3)">Mã đơn NextX: <strong style="color:var(--text);font-family:var(--mono)">${esc(nx.orderCode)}</strong></div>
     <div style="font-size:11px;color:var(--text-3)">Trạng thái: <strong style="color:var(--text)">${esc(nx.status)}</strong> · Thanh toán: <strong style="color:var(--text)">${esc(nx.paymentStatus)}</strong></div>
+    ${nx.deliveryStatus ? `<div style="font-size:11px;color:var(--text-3)">Giao hàng NextX: <strong style="color:var(--text)">${esc(nx.deliveryStatus)}</strong></div>` : ''}
+    ${shipment ? `<div style="font-size:11px;color:var(--text-3)">Vận chuyển: <strong style="color:var(--text)">${esc(shipment)}</strong></div>` : ''}
     <div style="font-size:11px;color:var(--text-3)">Tổng NextX tính: <strong style="color:var(--text);font-family:var(--mono)">${fmt(nx.total||0)} ₫</strong></div>
     ${nx.priceMode === 'catalog' ? '<div style="font-size:10px;color:var(--amber)">Giá đơn dùng giá niêm yết NextX (API key chưa có quyền ghi đè giá)</div>' : ''}
     ${nx.agentCode ? `<div style="font-size:11px;color:var(--text-3)">Mã nhân viên: <strong style="color:var(--text);font-family:var(--mono)">${esc(nx.agentCode)}</strong>${nx.assignmentApplied ? ' · Đã gán NextX' : ''}</div>` : ''}
@@ -3141,9 +3146,14 @@ function renderNextxInfoPanel() {
     ${nx.crmContactId ? `<div style="font-size:11px;color:var(--text-3)">Contact CRM: <strong style="color:var(--text)">${esc(nx.crmContactName || nx.crmContactId)}</strong>${nx.crmContactCreated ? ' · đã tạo mới' : ''}</div>` : ''}
     ${nx.crmContactWarning ? `<div style="font-size:10px;color:var(--amber)">${esc(nx.crmContactWarning)}</div>` : ''}
     ${tsStr}
+    ${nextxUpdatedStr}${checkedStr}
     <div style="font-size:10px;color:var(--text-3)">Mã này được lưu tại invoice để tham chiếu đơn trên NextX</div>
     <button class="btn btn-green btn-sm" style="margin-top:5px;justify-content:center" onclick="advanceStatus('erp_sent')">Tiếp tục: lên ERP và báo nhà thuốc</button>
   </div>`;
+}
+
+function renderNextxRefreshButton() {
+  return `<button class="btn btn-outline btn-sm" style="margin-top:5px;justify-content:center" onclick="event.stopPropagation();refreshNextxStatus()" ${_nextxStatusBusy?'disabled':''}>${_nextxStatusBusy?'Đang cập nhật trạng thái NextX...':'↻ Cập nhật trạng thái đơn hàng'}</button>`;
 }
 
 /* ── Track panel: current order status stepper ── */
@@ -3157,6 +3167,9 @@ function renderTrackCurrentOrder() {
   }
   const curIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === (_currentOrderStatus.status||'quoted'));
   const statusObj = ORDER_STATUS_FLOW[curIdx] || ORDER_STATUS_FLOW[0];
+  const nxTrack = _nextxInfo();
+  const nxTrackStatus = nxTrack ? String(nxTrack.status || '—').replace(/</g,'&lt;') : '';
+  const nxTrackDelivery = nxTrack?.deliveryStatus ? String(nxTrack.deliveryStatus).replace(/</g,'&lt;') : '';
   // Auto-expand current step on first render
   if (_expandedStep === null) _expandedStep = statusObj.key;
 
@@ -3272,10 +3285,15 @@ function renderTrackCurrentOrder() {
               }
             } else if (s.key === 'erp_sent' && _nextxInfo()) {
               const nx = _nextxInfo(), esc = v => String(v ?? '').replace(/</g,'&lt;');
+              const shipment = _nextxShipmentLabel(nx.shipment);
+              const nextxUpdatedStr = nx.updatedAt ? `<div style="font-size:10px;color:var(--text-3)">NextX cập nhật: ${fmtDateTime(new Date(nx.updatedAt))}</div>` : '';
+              const checkedStr = nx.lastCheckedAt ? `<div style="font-size:10px;color:var(--text-3)">Đã kiểm tra: ${fmtDateTime(new Date(nx.lastCheckedAt))}</div>` : '';
               detail = `<div class="step-extra-form" style="background:var(--surface-2);border-radius:6px;padding:8px;gap:3px" onclick="event.stopPropagation()">
                 <div style="font-size:11px;color:var(--green);font-weight:700">✓ Đẩy sang NextX thành công</div>
                 <div style="font-size:11px;color:var(--text-3)">Mã đơn NextX: <strong style="color:var(--text);font-family:var(--mono)">${esc(nx.orderCode)}</strong></div>
                 <div style="font-size:11px;color:var(--text-3)">Trạng thái: <strong style="color:var(--text)">${esc(nx.status)}</strong> · Thanh toán: <strong style="color:var(--text)">${esc(nx.paymentStatus)}</strong></div>
+                ${nx.deliveryStatus ? `<div style="font-size:11px;color:var(--text-3)">Giao hàng NextX: <strong style="color:var(--text)">${esc(nx.deliveryStatus)}</strong></div>` : ''}
+                ${shipment ? `<div style="font-size:11px;color:var(--text-3)">Vận chuyển: <strong style="color:var(--text)">${esc(shipment)}</strong></div>` : ''}
                 <div style="font-size:11px;color:var(--text-3)">Tổng NextX tính: <strong style="color:var(--text);font-family:var(--mono)">${fmt(nx.total||0)} ₫</strong></div>
                 ${nx.priceMode === 'catalog' ? '<div style="font-size:10px;color:var(--amber)">Giá đơn dùng giá niêm yết NextX (API key chưa có quyền ghi đè giá)</div>' : ''}
                 ${nx.agentCode ? `<div style="font-size:11px;color:var(--text-3)">Mã nhân viên: <strong style="color:var(--text);font-family:var(--mono)">${esc(nx.agentCode)}</strong>${nx.assignmentApplied ? ' · Đã gán NextX' : ''}</div>` : ''}
@@ -3285,6 +3303,7 @@ function renderTrackCurrentOrder() {
                 ${nx.crmContactId ? `<div style="font-size:11px;color:var(--text-3)">Contact CRM: <strong style="color:var(--text)">${esc(nx.crmContactName || nx.crmContactId)}</strong>${nx.crmContactCreated ? ' · đã tạo mới' : ''}</div>` : ''}
                 ${nx.crmContactWarning ? `<div style="font-size:10px;color:var(--amber)">${esc(nx.crmContactWarning)}</div>` : ''}
                 ${tsStr}
+                ${nextxUpdatedStr}${checkedStr}
                 <div style="font-size:10px;color:var(--text-3)">Sửa đơn sau khi đẩy sẽ không tự cập nhật bên NextX</div>
               </div>`;
             } else {
@@ -3333,7 +3352,11 @@ function renderTrackCurrentOrder() {
           </div>
         </div>`;
       }).join('')}
-    </div>`;
+    </div>
+    ${nxTrack ? `<div style="margin-top:8px;padding-top:7px;border-top:1px solid var(--border-light)">
+      <div style="font-size:10.5px;color:var(--text-3);margin-bottom:2px">Trạng thái NextX: <strong style="color:var(--text)">${nxTrackStatus}</strong>${nxTrackDelivery ? ` · Giao hàng: <strong style="color:var(--text)">${nxTrackDelivery}</strong>` : ''}</div>
+      ${renderNextxRefreshButton()}
+    </div>` : ''}`;
 }
 
 function _getPharmDisplay() {
@@ -3496,8 +3519,69 @@ const NEXTX_PROXY_URL = 'https://invoice-nextx-proxy.lamhieuthuan.workers.dev'; 
 // Mã đẩy được giữ ở Worker; invoice không hỏi và không lưu secret phía trình duyệt.
 const NEXTX_AUTO_PUSH = true;
 let _nextxBusy = false;
+let _nextxStatusBusy = false;
 
 function _nextxInfo() { return _currentOrderStatus.status_timestamps?._nextx || null; }
+
+function _nextxShipmentLabel(shipment) {
+  if (!shipment) return '';
+  if (typeof shipment === 'string') return shipment;
+  return [shipment.carrierName || shipment.providerName || shipment.carrier || shipment.name,
+    shipment.trackingCode || shipment.trackingNumber || shipment.code]
+    .filter(Boolean).join(' · ');
+}
+
+async function refreshNextxStatus() {
+  const nx = _nextxInfo();
+  if (!nx) { toast('Đơn chưa có mã NextX để cập nhật trạng thái', 'error'); return; }
+  if (_nextxStatusBusy) return;
+  const externalOrderId = nx.externalOrderId || orderId;
+  if (!externalOrderId) { toast('Không xác định được mã đơn gửi sang NextX', 'error'); return; }
+
+  _nextxStatusBusy = true;
+  renderTrackCurrentOrder();
+  try {
+    const res = await fetch(NEXTX_PROXY_URL.replace(/\/$/, '') + '/orders/' + encodeURIComponent(externalOrderId));
+    const text = await res.text();
+    let j = null; try { j = JSON.parse(text); } catch {}
+    if (!res.ok) {
+      const detail = j?.detail || j?.title || j?.error || ('HTTP ' + res.status);
+      toast('NextX không trả được trạng thái: ' + detail, 'error');
+      return;
+    }
+    const checkedAt = new Date().toISOString();
+    _currentOrderStatus = {
+      ..._currentOrderStatus,
+      erp_code: j.orderCode || _currentOrderStatus.erp_code || '',
+      status_timestamps: {
+        ...(_currentOrderStatus.status_timestamps || {}),
+        _nextx: {
+          ...nx,
+          externalOrderId: j.externalOrderId || externalOrderId,
+          orderId: j.orderId || nx.orderId,
+          orderCode: j.orderCode || nx.orderCode,
+          status: j.status,
+          paymentStatus: j.paymentStatus,
+          total: j.total,
+          deliveryStatus: j.deliveryStatus,
+          deliveredAt: j.deliveredAt,
+          shipment: j.shipment,
+          updatedAt: j.updatedAt,
+          lastCheckedAt: checkedAt,
+          statusCheckedAt: checkedAt
+        }
+      }
+    };
+    const saved = await _persistOrderStatus();
+    if (saved) toast(`Đã cập nhật trạng thái NextX: ${j.status || '—'}`, 'success');
+  } catch (e) {
+    console.error('[NextX] lỗi cập nhật trạng thái', e);
+    toast('Không gọi được trạng thái NextX: ' + e.message, 'error');
+  } finally {
+    _nextxStatusBusy = false;
+    renderTrackCurrentOrder();
+  }
+}
 
 const _NEXTX_PAY = { 'Tiền mặt':'CASH', 'Chuyển khoản':'BANK_TRANSFER', 'QR Pay':'BANK_TRANSFER', 'Quẹt thẻ':'CARD_POS', 'Thu hộ (COD)':'CASH' };
 
@@ -3626,6 +3710,7 @@ Tổng dự kiến: ${fmt(built.expected)} ₫ · ${built.payload.items.length} 
     _currentOrderStatus = { ..._currentOrderStatus, status: 'erp_sent', erp_code: j.orderCode || _currentOrderStatus.erp_code || '',
       status_timestamps: { ...(_currentOrderStatus.status_timestamps || {}), erp_sent: now,
         _nextx: { orderId: j.orderId, orderCode: j.orderCode, status: j.status, total: j.total, paymentStatus: j.paymentStatus,
+                  externalOrderId: built.payload.externalOrderId,
                   createdAt: j.createdAt, idempotentReplay: !!j.idempotentReplay, agentCode: built.agentCode,
                   assignmentSkipped: built.assignmentSkipped,
                   assignedTo: j.assignedTo, assignedToName: j.assignedToName, assignmentApplied: j.assignmentApplied,
