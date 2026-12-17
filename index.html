@@ -535,7 +535,6 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
 /* Status badge */
 .sbadge{display:inline-flex;align-items:center;padding:1px 6px;border-radius:20px;font-size:10px;font-weight:700;white-space:nowrap}
 .sb-quoted{background:var(--blue-light);color:var(--blue)}
-.sb-confirmed{background:var(--green-light);color:var(--green)}
 .sb-erp{background:var(--amber-light);color:var(--amber)}
 .sb-pharmacy{background:#f0e6ff;color:#7c3aed}
 .sb-shipped{background:var(--orange-light);color:var(--orange)}
@@ -959,7 +958,6 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
           <select id="trackStatus" onchange="filterTrackOrders()">
             <option value="">Tất cả TT</option>
             <option value="quoted">Đã báo giá</option>
-            <option value="confirmed">Chốt đơn</option>
             <option value="erp_sent">Đẩy sang NextX</option>
             <option value="pharmacy_sent">Đã lên ERP và báo nhà thuốc</option>
             <option value="shipped">Đã gọi vận đơn qua NextX</option>
@@ -1571,7 +1569,6 @@ CREATE POLICY "anon_select" ON branches FOR SELECT TO anon USING (true);</pre>
             <select id="modalFilterStatus" onchange="filterSavedList(document.getElementById('savedSearchInput').value)" style="flex:1;font-size:12px;padding:6px 8px;border:1.5px solid var(--border);border-radius:6px;font-family:var(--font)">
               <option value="">Tất cả trạng thái</option>
               <option value="quoted">Đã báo giá</option>
-              <option value="confirmed">Chốt đơn</option>
               <option value="erp_sent">Đẩy sang NextX</option>
               <option value="pharmacy_sent">Đã lên ERP và báo nhà thuốc</option>
               <option value="shipped">Đã gọi vận đơn qua NextX</option>
@@ -2921,7 +2918,11 @@ async function newOrder(){
 }
 
 /* ══ SAVE / LOAD ══ */
-function getSaved(){ try{return JSON.parse(localStorage.getItem('tsp_orders')||'[]');}catch{return[];} }
+function _normalizeInvoiceStatus(status) {
+  // Bản cũ có bước "confirmed"; sau khi bỏ bước này, đơn cũ quay về trạng thái đã báo giá.
+  return String(status || 'quoted') === 'confirmed' ? 'quoted' : (status || 'quoted');
+}
+function getSaved(){ try{return JSON.parse(localStorage.getItem('tsp_orders')||'[]').map(o=>({...o,status:_normalizeInvoiceStatus(o.status)}));}catch{return[];} }
 function setSaved(l){ localStorage.setItem('tsp_orders',JSON.stringify(l)); }
 
 function getSnapshot(){
@@ -3031,7 +3032,7 @@ function _mapOrder(o) {
     id:o.id, name:o.name, createdAt:o.created_at_order||o.createdAt||o.form?._createdAt||o.saved_at||o.savedAt, savedAt:o.saved_at||o.savedAt, total:o.total,
     cart:o.cart, form:o.form, selectedNotice:o.selected_notice??o.selectedNotice??0,
     created_by:o.created_by,
-    status:o.status||'quoted', erp_code:o.erp_code||'',
+    status:_normalizeInvoiceStatus(o.status), erp_code:o.erp_code||'',
     pharmacy_id:o.pharmacy_id||null, tracking_code:o.tracking_code||'',
     shipping_provider_id:o.shipping_provider_id||null,
     status_timestamps:o.status_timestamps||{}
@@ -3092,7 +3093,7 @@ function _applyOrderToForm(o) {
   set('shipFee',f.shipFee ?? 18000);set('carePointPay',f.carePointPay||0);
   set('orderNote',f.orderNote);
   _currentOrderStatus = {
-    status: o.status || 'quoted',
+    status: _normalizeInvoiceStatus(o.status),
     erp_code: o.erp_code || '',
     pharmacy_id: o.pharmacy_id || '',
     tracking_code: o.tracking_code || '',
@@ -3344,7 +3345,6 @@ function toast(msg,type='info'){
 /* ══ ORDER STATUS FLOW ══ */
 const ORDER_STATUS_FLOW = [
   { key:'quoted',        label:'Đã báo giá',              icon:'📋', cls:'sb-quoted' },
-  { key:'confirmed',     label:'Khách chốt đơn',          icon:'✅', cls:'sb-confirmed' },
   { key:'erp_sent',      label:'Đẩy sang NextX',          icon:'📤', cls:'sb-erp' },
   { key:'pharmacy_sent', label:'Đã lên ERP và báo nhà thuốc', icon:'🏪', cls:'sb-pharmacy', extra:'pharmacy' },
   { key:'shipped',       label:'Đã gọi vận đơn qua NextX', icon:'🚚', cls:'sb-shipped',  extra:'tracking' },
@@ -3416,7 +3416,7 @@ function renderNextxInfoPanel() {
     ${tsStr}
     ${nextxUpdatedStr}${checkedStr}
     <div style="font-size:10px;color:var(--text-3)">Mã này được lưu tại invoice để tham chiếu đơn trên NextX</div>
-    <button class="btn btn-green btn-sm" style="margin-top:5px;justify-content:center" onclick="advanceStatus('erp_sent')">Tiếp tục: lên ERP và báo nhà thuốc</button>
+    ${renderNextxUpdateButton(nx)}
   </div>`;
 }
 
@@ -3587,7 +3587,7 @@ function renderTrackCurrentOrder() {
                 ${nx.crmContactWarning ? `<div style="font-size:10px;color:var(--amber)">${esc(nx.crmContactWarning)}</div>` : ''}
                 ${tsStr}
                 ${nextxUpdatedStr}${checkedStr}
-                <div style="font-size:10px;color:var(--text-3)">Sửa đơn sau khi đẩy sẽ không tự cập nhật bên NextX</div>
+                ${renderNextxUpdateButton(nx)}
               </div>`;
             } else {
               detail = `<div class="step-extra-form" style="background:var(--surface-2);border-radius:6px;padding:6px 8px" onclick="event.stopPropagation()">${tsStr||'<span style="font-size:10.5px;color:var(--text-3)">✓ Đã hoàn thành</span>'}</div>`;
@@ -3715,39 +3715,6 @@ async function advanceStatus(key) {
     toast('Hãy chọn nhà thuốc/chi nhánh trước khi xác nhận bước này', 'error');
     return;
   }
-  // Kiểm tra tồn kho trước khi chốt đơn
-  if (transitionKey === 'confirmed') {
-    const skusInCart = cart.filter(p => p.sku && !p.promo).map(p => p.sku);
-    if (skusInCart.length) {
-      let invMap = null;
-      try { invMap = await invLookupSkus(skusInCart); }
-      catch (err) {
-        console.warn('invLookupSkus', err);
-        toast('Không kiểm tra được tồn kho (lỗi kết nối)', 'error');
-        if (!confirm('⚠ Không kiểm tra được tồn kho (lỗi kết nối).\n\nVẫn chốt đơn mà không kiểm tra tồn?')) return;
-      }
-      const missing = invMap ? cart.filter(p => p.sku && !p.promo && !(invMap[_invKey(p.sku)]||[]).length) : [];
-      if (!invMap) {
-        // bỏ qua kiểm tra tồn — người dùng đã xác nhận ở trên
-      } else {
-        // Gộp cả 2 loại cảnh báo vào 1 hộp xác nhận — xác nhận SP chưa có dữ liệu không được che SP thiếu tồn
-        const totalOf = p => (invMap[_invKey(p.sku)]||[]).reduce((s,r) => s + _parseInvQty(r.cuoiKy), 0);
-        const low = cart.filter(p => p.sku && !p.promo && !missing.includes(p) && totalOf(p) < p.qty); // gồm cả tổng tồn = 0
-        const parts = [];
-        if (missing.length) {
-          const names = missing.slice(0,3).map(p => `• ${p.name} (${p.sku})`).join('\n');
-          const more  = missing.length > 3 ? `\n  ...và ${missing.length-3} SP khác` : '';
-          parts.push(`Không có dữ liệu tồn kho cho:\n${names}${more}`);
-        }
-        if (low.length) {
-          const names = low.slice(0,3).map(p => `• ${p.name}: cần ${p.qty}, tổng tồn ${totalOf(p).toLocaleString('vi-VN')}`).join('\n');
-          const more = low.length > 3 ? `\n  ...và ${low.length-3} SP khác` : '';
-          parts.push(`Tồn kho (tổng tất cả chi nhánh) có thể không đủ:\n${names}${more}`);
-        }
-        if (parts.length && !confirm(`⚠ ${parts.join('\n\n⚠ ')}\n\nVẫn tiếp tục chốt đơn?`)) return;
-      }
-    }
-  }
   const extra = {};
   if (transitionKey==='pharmacy_sent') {
     extra.pharmacy_id = document.getElementById('stepPharmacyId')?.value||'';
@@ -3819,6 +3786,34 @@ let _nextxBusy = false;
 let _nextxStatusBusy = false;
 
 function _nextxInfo() { return _currentOrderStatus.status_timestamps?._nextx || null; }
+
+function _nextxEditState(nx) {
+  if (!nx) return { editable: false, reason: 'Đơn chưa có thông tin NextX.' };
+  if (_nextxIsPaid(nx)) return { editable: false, reason: 'NextX đã ghi nhận thanh toán; không thể sửa đơn.' };
+  if (_nextxHasShipment(nx)) return { editable: false, reason: 'NextX đã có vận đơn; không thể sửa đơn.' };
+  if (_nextxIsDelivered(nx)) return { editable: false, reason: 'NextX đã ghi nhận giao hàng; không thể sửa đơn.' };
+
+  const status = String(nx.status || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase().replace(/[_-]+/g, ' ').trim();
+  // NextX cho sửa ở NHÁP / ĐÃ XÁC NHẬN. Nếu phản hồi cũ chưa có status,
+  // vẫn cho phép thử cập nhật; API NextX sẽ là lớp kiểm tra cuối cùng.
+  if (!status || /^(DRAFT|CONFIRMED|NHAP|DA XAC NHAN|CHO XAC NHAN)$/.test(status)) {
+    return { editable: true, reason: '' };
+  }
+  return { editable: false, reason: `NextX đang ở trạng thái “${status}”; chỉ sửa được khi Nháp/Đã xác nhận, chưa vận đơn và chưa thu tiền.` };
+}
+
+function renderNextxUpdateButton(nx) {
+  const state = _nextxEditState(nx);
+  if (!state.editable) {
+    return `<div style="font-size:10px;color:var(--amber);margin-top:5px">${state.reason}</div>`;
+  }
+  if (_hasUnsavedChanges || !_orderSavedAt) {
+    return `<button class="btn btn-outline btn-sm" style="margin-top:5px;justify-content:center" disabled title="Hãy lưu thay đổi trên Invoice trước">↻ Đẩy update đơn <span style="font-size:10px">(hãy lưu đơn trước)</span></button>`;
+  }
+  return `<button class="btn btn-green btn-sm" style="margin-top:5px;justify-content:center" onclick="event.stopPropagation();updateOrderOnNextx()" ${_nextxBusy?'disabled':''}>${_nextxBusy?'Đang cập nhật NextX...':'↻ Đẩy update đơn'}</button>`;
+}
 
 function _nextxShipmentLabel(shipment) {
   if (!shipment) return '';
@@ -4197,6 +4192,93 @@ Tổng dự kiến: ${fmt(built.expected)} ₫ · ${built.payload.items.length} 
 }
 
 /* ── Unsaved badge ── */
+async function updateOrderOnNextx() {
+  if (_nextxBusy) return;
+  const nx = _nextxInfo();
+  const editState = _nextxEditState(nx);
+  if (!nx) { toast('Đơn chưa có mã NextX để cập nhật', 'error'); return; }
+  if (!editState.editable) { toast(editState.reason, 'error'); return; }
+  if (_hasUnsavedChanges || !_orderSavedAt) { toast('Hãy lưu thay đổi trên Invoice trước khi đẩy update đơn', 'error'); return; }
+  if (!NEXTX_PROXY_URL) { toast('Chưa cấu hình địa chỉ proxy NextX', 'error'); return; }
+
+  const built = buildNextxPayload();
+  if (built.error) { toast(built.error, 'error'); return; }
+  const externalOrderId = nx.externalOrderId || built.payload.externalOrderId || orderId;
+  if (!confirm(`Đẩy update đơn ${orderId} lên NextX?\nTổng dự kiến: ${fmt(built.expected)} ₫ · ${built.payload.items.length} dòng hàng`)) return;
+
+  _nextxBusy = true; renderTrackCurrentOrder();
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (!NEXTX_AUTO_PUSH) {
+      let code = '';
+      try { code = sessionStorage.getItem('tsp_nextx_push_code') || ''; } catch {}
+      if (!code) code = (prompt('Nhập mã đẩy đơn NextX:') || '').trim();
+      if (!code) return;
+      headers['X-Push-Code'] = code;
+    }
+    const res = await fetch(NEXTX_PROXY_URL.replace(/\/$/, '') + '/orders/' + encodeURIComponent(externalOrderId), {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify(built.payload)
+    });
+    const text = await res.text();
+    let j = null; try { j = JSON.parse(text); } catch {}
+    if (res.status === 401 && j?.error === 'PUSH_CODE_INVALID') {
+      try { sessionStorage.removeItem('tsp_nextx_push_code'); } catch {}
+      toast('Mã đẩy đơn không đúng', 'error'); return;
+    }
+    if (!res.ok) {
+      const errorCode = String(j?.errorCode || j?.code || j?.error || '').toUpperCase();
+      const why = errorCode === 'PRICE_OVERRIDE_FORBIDDEN'
+        ? 'NextX chưa cấp quyền ghi đè giá cho API key.'
+        : errorCode === 'ORDER_UPDATE_FORBIDDEN'
+          ? 'NextX đã khóa sửa đơn ở giai đoạn hiện tại (thường do có vận đơn hoặc đã thu tiền).'
+          : (j?.errors ? Object.values(j.errors).flat().join('; ') : (j?.detail || j?.title || j?.error || ('HTTP ' + res.status)));
+      toast('NextX từ chối cập nhật: ' + why + (j?.errorCode ? ' (' + j.errorCode + ')' : ''), 'error');
+      return;
+    }
+
+    const data = j && typeof j === 'object' ? j : {};
+    const now = new Date().toISOString();
+    const priceMode = res.headers.get('X-NextX-Price-Mode') || nx.priceMode || 'override';
+    _currentOrderStatus = {
+      ..._currentOrderStatus,
+      erp_code: data.orderCode || _currentOrderStatus.erp_code || '',
+      status_timestamps: {
+        ...(_currentOrderStatus.status_timestamps || {}),
+        _nextx: {
+          ...nx,
+          ...data,
+          externalOrderId,
+          orderId: data.orderId || nx.orderId,
+          orderCode: data.orderCode || nx.orderCode,
+          status: data.status ?? nx.status,
+          total: data.total ?? nx.total,
+          paymentStatus: data.paymentStatus ?? nx.paymentStatus,
+          deliveryStatus: data.deliveryStatus ?? nx.deliveryStatus,
+          deliveredAt: data.deliveredAt ?? nx.deliveredAt,
+          shipment: data.shipment ?? nx.shipment,
+          statusHistory: data.statusHistory || data.history || data.timeline || nx.statusHistory || [],
+          updatedAt: data.updatedAt || now,
+          lastCheckedAt: now,
+          statusCheckedAt: now,
+          priceMode
+        }
+      }
+    };
+    _expandedStep = null;
+    await _persistOrderStatus();
+    await loadTrackOrders();
+    const diff = Number(data.total) && Number(data.total) !== built.expected ? ` (NextX tính ${fmt(data.total)} ₫, app ${fmt(built.expected)} ₫ — kiểm tra lại)` : '';
+    toast(`Đã cập nhật đơn NextX${data.orderCode ? ': ' + data.orderCode : ''}${diff}`, diff ? 'info' : 'success');
+  } catch (e) {
+    console.error('[NextX] lỗi cập nhật đơn', e);
+    toast('Không gọi được cập nhật NextX: ' + e.message, 'error');
+  } finally {
+    _nextxBusy = false; renderTrackCurrentOrder();
+  }
+}
+
 function updateUnsavedBadge() {
   const b = document.getElementById('unsavedBadge');
   if (b) b.style.display = _hasUnsavedChanges ? 'inline' : 'none';

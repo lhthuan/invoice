@@ -413,7 +413,7 @@ export default {
     const origin = req.headers.get("Origin") || "";
     const allowed = String(env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
     const cors = allowed.includes(origin)
-      ? { "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Headers": "Content-Type, X-Push-Code", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Expose-Headers": PRICE_MODE_HEADER, Vary: "Origin" }
+      ? { "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Headers": "Content-Type, X-Push-Code", "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS", "Access-Control-Expose-Headers": PRICE_MODE_HEADER, Vary: "Origin" }
       : {};
 
     if (req.method === "OPTIONS") return new Response(null, { status: cors["Access-Control-Allow-Origin"] ? 204 : 403, headers: cors });
@@ -436,6 +436,40 @@ export default {
       if (req.method === "GET" && one) {
         const res = await nextx(env, "GET", `/orders/${encodeURIComponent(decodeURIComponent(one[1]))}`);
         return new Response(await res.text(), { status: res.status, headers: { "Content-Type": "application/json; charset=utf-8", ...cors } });
+      }
+
+      if (req.method === "PUT" && one) {
+        const externalOrderId = decodeURIComponent(one[1]);
+        let body;
+        try { body = await req.json(); } catch { return json({ error: "BAD_JSON" }, 400, cors); }
+        if (!body || !Array.isArray(body.items) || !body.items.length)
+          return json({ error: "BAD_ORDER" }, 400, cors);
+
+        body.externalOrderId = externalOrderId;
+        body = normalizeOrderText(body);
+        const contact = await syncCustomerContact(env, body.customer, body.deliveryAddressLine);
+        if (contact.error) {
+          const status = contact.error === "CRM_CONTACT_PHONE_AMBIGUOUS" ? 409 : 502;
+          return json({
+            error: "CRM_CONTACT_SYNC_REQUIRED",
+            contactSyncError: contact.error,
+            detail: contact.detail || "Không thể tra/tạo contact CRM trước khi cập nhật đơn",
+            requiredScopes: ["crm.contacts.view", "crm.contacts.create"],
+          }, status, cors);
+        }
+
+        const res = await nextx(env, "PUT", `/orders/${encodeURIComponent(externalOrderId)}`, body);
+        if (res.ok || !hasExplicitPrices(body)) return forwardUpstream(res, cors);
+
+        const firstText = await res.text();
+        let firstProblem = null;
+        try { firstProblem = JSON.parse(firstText); } catch {}
+        if (isPriceOverrideForbidden(res.status, firstProblem) && !hasFreeItems(body)) {
+          const catalogRes = await nextx(env, "PUT", `/orders/${encodeURIComponent(externalOrderId)}`, withoutPrices(body));
+          if (catalogRes.ok) return forwardUpstream(catalogRes, cors, { [PRICE_MODE_HEADER]: "catalog" });
+          return forwardUpstream(catalogRes, cors);
+        }
+        return new Response(firstText, { status: res.status, headers: { "Content-Type": "application/json; charset=utf-8", ...cors } });
       }
 
       if (req.method === "POST" && url.pathname === "/orders") {
