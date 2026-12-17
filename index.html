@@ -795,7 +795,7 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
           <div class="sku-add-row">
             <div class="qty-ctrl">
               <span>SL:</span>
-              <input type="number" id="addQty" value="1" min="1">
+              <input type="number" id="addQty" value="1" min="1" onkeydown="onAddQtyKeydown(event)" onfocus="this.select()">
             </div>
             <label class="promo-toggle">
               <input type="checkbox" id="isPromo">
@@ -931,7 +931,7 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
             </div>
             <div class="field">
               <div class="field-label">Phí ship tham khảo</div>
-              <input type="number" id="shipFee" value="0" min="0" oninput="renderPreview()">
+              <input type="number" id="shipFee" value="18000" min="0" oninput="renderPreview()">
             </div>
           </div>
           <div class="field">
@@ -1197,7 +1197,7 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
   <button class="fab fab-save" onclick="saveCurrentOrder()" title="Lưu đơn">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
   </button>
-  <button class="fab fab-copy" onclick="exportImage('clipboard')" title="Copy ảnh báo giá">
+  <button class="fab fab-copy" onclick="exportImage('clipboard')" title="Copy ảnh báo giá (F3)">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
   </button>
 </div>
@@ -2420,10 +2420,14 @@ function onSkuKeydown(event) {
   if (event.key === 'Enter') {
     const items = getSkuDropItems();
     const drop = document.getElementById('skuDropdown');
-    if (drop?.style.display !== 'none' && skuActiveIndex >= 0 && items[skuActiveIndex]) {
+    if (drop?.style.display !== 'none' && items.length) {
       event.preventDefault();
       event.stopPropagation();
-      selectSkuDrop(items[skuActiveIndex].dataset.sku || '');
+      // Enter lần 1 lấy dòng đang tô sáng; nếu chưa dùng mũi tên thì chọn dòng đầu tiên.
+      const selectedIndex = skuActiveIndex >= 0 ? skuActiveIndex : 0;
+      skuActiveIndex = selectedIndex;
+      updateSkuActiveItem();
+      selectSkuDrop(items[selectedIndex].dataset.sku || '');
       return;
     }
     if (drop?.style.display === 'none'
@@ -2434,8 +2438,10 @@ function onSkuKeydown(event) {
       addToCart();
       return;
     }
+    event.preventDefault();
+    event.stopPropagation();
     hideSkuDrop();
-    searchSKU();
+    searchSKU().then(focusSkuQuantity);
     return;
   }
   if (event.key === 'Escape') hideSkuDrop();
@@ -2447,13 +2453,39 @@ function hideSkuDrop() {
   skuActiveIndex = -1;
 }
 
-function selectSkuDrop(sku) {
+function focusSkuQuantity() {
+  const qty = document.getElementById('addQty');
+  const result = document.getElementById('skuResult');
+  if (qty && currentSKU && result?.classList.contains('show')) {
+    qty.focus();
+    qty.select();
+  }
+}
+
+function onAddQtyKeydown(event) {
+  const qty = event.currentTarget || document.getElementById('addQty');
+  if (!qty) return;
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    event.preventDefault();
+    const current = Math.max(1, parseInt(qty.value, 10) || 1);
+    const delta = event.key === 'ArrowUp' ? 1 : -1;
+    qty.value = Math.max(1, current + delta);
+    return;
+  }
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    event.stopPropagation();
+    addToCart();
+  }
+}
+
+async function selectSkuDrop(sku) {
   const input = document.getElementById('skuInput');
   if (!input || !sku) return;
   input.value = sku;
   hideSkuDrop();
-  input.focus();
-  searchSKU();
+  await searchSKU();
+  focusSkuQuantity();
 }
 
 /* ══ SKU SEARCH ══ */
@@ -2765,9 +2797,16 @@ function renderPreview() {
   const sub   = cart.reduce((s,p) => s + (p.promo ? 0 : p.price*p.qty), 0);
   const dd2   = parseFloat(val('discountDirect'))||0;
   const dv    = parseFloat(val('discountVoucher'))||0;
-  const sf    = parseFloat(val('shipFee'))||0;
   const cpp   = parseFloat(val('carePointPay'))||0;
   const total = Math.max(0, sub - dd2 - dv - cpp);
+  const shipEl = g('shipFee');
+  let sf = parseFloat(shipEl?.value)||0;
+  // Phí ship mặc định là 18.000đ; đơn sau mọi ưu đãi dưới 300.000đ thì miễn phí ship.
+  if (cart.length && total < 300000 && sf > 0) {
+    if (shipEl) shipEl.value = 0;
+    sf = 0;
+    _hasUnsavedChanges = true;
+  }
 
   g('qcSubtotal').textContent    = fmt(sub) + ' ₫';
   g('qcDiscDirect').textContent  = dd2 > 0 ? '-' + fmt(dd2) + ' ₫' : '0 ₫';
@@ -2829,8 +2868,13 @@ async function makeECMId() {
 let _isNewOrder = true;
 let orderId = '…';
 document.addEventListener('keydown', event => {
-  if (event.key !== 'F4') return;
   if (!document.getElementById('tabLapDon')?.classList.contains('active')) return;
+  if (event.key === 'F3') {
+    event.preventDefault();
+    exportImage('clipboard');
+    return;
+  }
+  if (event.key !== 'F4') return;
   event.preventDefault();
   const input = document.getElementById('skuInput');
   if (input) { input.focus(); input.select(); }
@@ -2846,7 +2890,7 @@ async function newOrder(){
   document.getElementById('deliveryDate').value=new Date(Date.now()+2*86400000).toISOString().split('T')[0];
   document.getElementById('discountDirect').value=0;
   document.getElementById('discountVoucher').value=0;
-  document.getElementById('shipFee').value=0;
+  document.getElementById('shipFee').value=18000;
   document.getElementById('carePointPay').value=0;
   selectedNotice=0; receiverOverride=false; _oldAddress='';
   applyReceiverMode();
@@ -3035,7 +3079,7 @@ function _applyOrderToForm(o) {
   set('address',f.address);_oldAddress=f.oldAddress||'';set('deliveryDate',f.deliveryDate);
   document.getElementById('paymentMethod').value=f.paymentMethod||'Tiền mặt';
   set('discountDirect',f.discountDirect||0);set('discountVoucher',f.discountVoucher||0);
-  set('shipFee',f.shipFee||0);set('carePointPay',f.carePointPay||0);
+  set('shipFee',f.shipFee ?? 18000);set('carePointPay',f.carePointPay||0);
   set('orderNote',f.orderNote);
   _currentOrderStatus = {
     status: o.status || 'quoted',
