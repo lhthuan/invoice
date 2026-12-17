@@ -735,8 +735,8 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
             </div>
             <div class="notice-pills">
               <button class="notice-pill" id="noticePill0" onclick="selectNotice(0)">Không có</button>
-              <button class="notice-pill" id="noticePill1" onclick="selectNotice(1)">🚚 Giao hàng tận nơi</button>
-              <button class="notice-pill" id="noticePill2" onclick="selectNotice(2)">🏪 Nhận hàng tại quầy</button>
+              <button class="notice-pill" id="noticePill1" onclick="selectNotice(1)">🚚 Shipping</button>
+              <button class="notice-pill" id="noticePill2" onclick="selectNotice(2)">🏪 Store pickup</button>
             </div>
           </div>
         </div>
@@ -1736,12 +1736,12 @@ async function saveSettings() {
 /* ══ NOTICES ══ */
 const NOTICES = [
   null,
-  { label: '🚚 Giao hàng tận nơi', items: [
+  { label: '🚚 Shipping', items: [
     'Đồng kiểm cùng bưu tá khi nhận hàng; không khui, không dùng thử sản phẩm.',
     'Không nhận đổi trả nếu sản phẩm đã bị khui/mở bao bì.',
     'Không áp dụng đổi trả đối với: Hàng khuyến mãi, hàng bảo quản lạnh và một số sản phẩm đặc thù.'
   ]},
-  { label: '🏪 Nhận hàng tại quầy', items: [
+  { label: '🏪 Store pickup', items: [
     'Vui lòng đọc Tên và Số điện thoại để nhân viên đối chiếu và giao hàng.',
     'Kiểm tra kỹ hàng hóa và tiền thừa trước khi rời khỏi quầy.',
     'Không áp dụng đổi trả đối với: Hàng khuyến mãi, hàng bảo quản lạnh và một số sản phẩm đặc thù.'
