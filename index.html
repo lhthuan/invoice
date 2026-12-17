@@ -217,8 +217,10 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
 .sum-label{color:var(--text-2)}
 .sum-val{font-family:var(--mono);font-size:13px;color:var(--text-2)}
 .sum-val.neg{color:var(--red);font-weight:700}
-.sum-total-row{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;background:linear-gradient(135deg,var(--orange) 0%,var(--orange-mid) 100%);border-radius:var(--r-sm);color:#fff;margin-top:4px;box-shadow:0 4px 14px rgba(232,93,4,.3)}
+.sum-total-row{display:flex;justify-content:space-between;align-items:center;padding:12px 18px;background:linear-gradient(135deg,var(--orange) 0%,var(--orange-mid) 100%);border-radius:var(--r-sm);color:#fff;margin-top:4px;box-shadow:0 4px 14px rgba(232,93,4,.3)}
+.sum-total-copy{display:flex;flex-direction:column;gap:3px;min-width:0}
 .sum-total-label{font-weight:700;font-size:14px}
+.sum-payment{font-size:11px;font-weight:600;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.95}
 .sum-total-val{font-family:var(--mono);font-size:21px;font-weight:800}
 .sum-ship-ref{display:flex;justify-content:space-between;align-items:flex-start;padding:8px 14px;background:var(--amber-light);border-radius:var(--r-sm);margin-top:8px;border:1px dashed #f59e0b;gap:12px}
 .sum-ship-ref-label{font-size:11.5px;color:var(--amber);font-weight:600;display:flex;align-items:center;gap:5px;flex:1}
@@ -1118,16 +1120,12 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
               </span>
               <span class="sum-val neg" id="qcCarePointVal">0 ₫</span>
             </div>
-            <div class="sum-row" style="padding:8px 0 2px;border-top:1px dashed var(--border-light);margin-top:4px">
-              <span class="sum-label" style="display:flex;align-items:center;gap:6px">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:13px;height:13px;color:var(--blue)"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
-                Phương thức thanh toán
-              </span>
-              <span class="sum-val" style="font-weight:700;color:var(--blue)" id="qcPayment">Tiền mặt</span>
-            </div>
           </div>
           <div class="sum-total-row">
-            <span class="sum-total-label">Thành tiền</span>
+            <div class="sum-total-copy">
+              <span class="sum-total-label">Thành tiền</span>
+              <span class="sum-payment" id="qcPayment">Tiền mặt</span>
+            </div>
             <span class="sum-total-val" id="qcTotal">0 ₫</span>
           </div>
           <div class="sum-ship-ref" id="qcShipRefRow" style="display:none">
