@@ -78,6 +78,12 @@ body{font-family:var(--font);background:var(--surface-2);color:var(--text);font-
 .section:last-child{border-bottom:none}
 .sec-title{font-size:10.5px;font-weight:700;color:var(--text-3);text-transform:uppercase;letter-spacing:1.1px;margin-bottom:11px;display:flex;align-items:center;gap:6px}
 .sec-title svg{width:13px;height:13px;opacity:.7}
+.order-info-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:11px}
+.order-info-heading .sec-title{margin-bottom:0}
+.receiver-toggle{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-2);cursor:pointer;white-space:nowrap;user-select:none}
+.receiver-toggle input{appearance:none;width:20px;height:20px;margin:0;border:1px solid var(--border);border-radius:50%;background:#fff;cursor:pointer;position:relative;flex:0 0 auto}
+.receiver-toggle input:checked{background:#202020;border-color:#202020}
+.receiver-toggle input:checked::after{content:"";position:absolute;left:6px;top:3px;width:5px;height:9px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
 .emp-select-row{display:flex;align-items:center;gap:5px}
 .emp-select-row select{flex:1;min-width:0}
 .emp-select-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;color:var(--text-3);cursor:help}
@@ -682,9 +688,14 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
 
       <!-- Thông tin đơn hàng -->
       <div class="section">
-        <div class="sec-title">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-          Thông tin đơn hàng
+        <div class="order-info-heading">
+          <div class="sec-title">
+            Thông tin đơn hàng
+          </div>
+          <label class="receiver-toggle" for="receiverOverrideToggle">
+            <input type="checkbox" id="receiverOverrideToggle" onchange="toggleReceiverOverride(this.checked)">
+            Nhận thay
+          </label>
         </div>
         <div class="form-grid">
           <div class="form-grid g2">
@@ -693,19 +704,13 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
               <input type="text" id="senderName" placeholder="Họ tên" oninput="renderPreview()" onblur="this.value=toProperCase(this.value);renderPreview()">
             </div>
             <div class="field">
-              <div class="field-label">SĐT người đặt</div>
+              <div class="field-label">Số điện thoại</div>
               <input type="text" id="senderPhone" placeholder="09xx..." oninput="renderPreview()">
             </div>
           </div>
-          <div class="form-grid g2">
+          <div class="form-grid g2" id="receiverFields" style="display:none">
             <div class="field">
-              <div class="field-label">
-                Người nhận
-                <button class="copy-btn" onclick="copySender()">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-                  Copy từ người đặt
-                </button>
-              </div>
+              <div class="field-label">Người nhận</div>
               <input type="text" id="receiverName" placeholder="Họ tên" oninput="renderPreview()" onblur="this.value=toProperCase(this.value);renderPreview()">
             </div>
             <div class="field">
@@ -719,7 +724,7 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
           </div>
           <div class="form-grid g2">
             <div class="field">
-              <div class="field-label">Ngày giao dự kiến</div>
+              <div class="field-label">Ngày giao</div>
               <input type="date" id="deliveryDate" oninput="renderPreview()">
             </div>
             <div class="field">
@@ -1753,9 +1758,33 @@ const NOTICES = [
   ]}
 ];
 let selectedNotice = 0;
+let receiverOverride = false;
 function selectNotice(idx) {
   selectedNotice = idx;
   NOTICES.forEach((_, i) => { const p = document.getElementById('noticePill' + i); if (p) p.classList.toggle('active', i === idx); });
+  renderPreview();
+}
+
+function applyReceiverMode() {
+  const row = document.getElementById('receiverFields');
+  const toggle = document.getElementById('receiverOverrideToggle');
+  if (row) row.style.display = receiverOverride ? '' : 'none';
+  if (toggle) toggle.checked = receiverOverride;
+}
+
+function toggleReceiverOverride(checked) {
+  const receiverName = document.getElementById('receiverName');
+  const receiverPhone = document.getElementById('receiverPhone');
+  const senderName = document.getElementById('senderName')?.value.trim() || '';
+  const senderPhone = document.getElementById('senderPhone')?.value.trim() || '';
+  if (checked && receiverName && receiverPhone
+      && receiverName.value.trim() === senderName
+      && receiverPhone.value.trim() === senderPhone) {
+    receiverName.value = '';
+    receiverPhone.value = '';
+  }
+  receiverOverride = !!checked;
+  applyReceiverMode();
   renderPreview();
 }
 
@@ -2574,8 +2603,8 @@ function renderPreview() {
   g('qcDate').textContent    = _orderSavedAt ? 'Cập nhật: ' + fmtDateTime(new Date(_orderSavedAt)) : 'Ngày lập: ' + fmtDate(new Date());
   g('qcSenderName').textContent    = val('senderName')   || '—';
   g('qcSenderPhone').textContent   = val('senderPhone')  || '—';
-  g('qcReceiverName').textContent  = val('receiverName') || '—';
-  g('qcReceiverPhone').textContent = val('receiverPhone')|| '—';
+  g('qcReceiverName').textContent  = (receiverOverride ? val('receiverName') : val('senderName')) || '—';
+  g('qcReceiverPhone').textContent = (receiverOverride ? val('receiverPhone') : val('senderPhone')) || '—';
   g('qcAddress').textContent  = val('address') || '—';
   const oldRow = g('qcOldAddrRow');
   if (oldRow) { oldRow.style.display = _oldAddress ? '' : 'none'; if (_oldAddress) g('qcOldAddr').textContent = _oldAddress; }
@@ -2710,7 +2739,8 @@ async function newOrder(){
   document.getElementById('discountVoucher').value=0;
   document.getElementById('shipFee').value=0;
   document.getElementById('carePointPay').value=0;
-  selectedNotice=0; _oldAddress='';
+  selectedNotice=0; receiverOverride=false; _oldAddress='';
+  applyReceiverMode();
   _currentOrderStatus = {status:'quoted',erp_code:'',pharmacy_id:'',tracking_code:'',shipping_provider_id:'',status_timestamps:{}};
   _hasUnsavedChanges = false;
   NOTICES.forEach((_,i)=>{ const p=document.getElementById('noticePill'+i); if(p) p.classList.toggle('active',i===0); });
@@ -2750,7 +2780,9 @@ function getSnapshot(){
     cart:cartToSave,
     form:{
       senderName:v('senderName'),senderPhone:v('senderPhone'),
-      receiverName:v('receiverName'),receiverPhone:v('receiverPhone'),
+      receiverName:receiverOverride ? v('receiverName') : v('senderName'),
+      receiverPhone:receiverOverride ? v('receiverPhone') : v('senderPhone'),
+      receiverOverride,
       address:v('address'),oldAddress:_oldAddress,deliveryDate:v('deliveryDate'),
       paymentMethod:v('paymentMethod'),
       discountDirect:dd,discountVoucher:dv,shipFee:sf,
@@ -2885,6 +2917,12 @@ function _applyOrderToForm(o) {
   const set=(id,v)=>{const el=document.getElementById(id);if(el)el.value=v||'';};
   set('senderName',f.senderName);set('senderPhone',f.senderPhone);
   set('receiverName',f.receiverName);set('receiverPhone',f.receiverPhone);
+  const hasReceiver = !!(String(f.receiverName||'').trim() || String(f.receiverPhone||'').trim());
+  receiverOverride = f.receiverOverride ?? (hasReceiver && (
+    String(f.receiverName||'').trim() !== String(f.senderName||'').trim()
+    || String(f.receiverPhone||'').trim() !== String(f.senderPhone||'').trim()
+  ));
+  applyReceiverMode();
   set('address',f.address);_oldAddress=f.oldAddress||'';set('deliveryDate',f.deliveryDate);
   document.getElementById('paymentMethod').value=f.paymentMethod||'Tiền mặt';
   set('discountDirect',f.discountDirect||0);set('discountVoucher',f.discountVoucher||0);
