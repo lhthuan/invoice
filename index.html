@@ -78,6 +78,10 @@ body{font-family:var(--font);background:var(--surface-2);color:var(--text);font-
 .section:last-child{border-bottom:none}
 .sec-title{font-size:10.5px;font-weight:700;color:var(--text-3);text-transform:uppercase;letter-spacing:1.1px;margin-bottom:11px;display:flex;align-items:center;gap:6px}
 .sec-title svg{width:13px;height:13px;opacity:.7}
+.emp-select-row{display:flex;align-items:center;gap:5px}
+.emp-select-row select{flex:1;min-width:0}
+.emp-select-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;color:var(--text-3);cursor:help}
+.emp-select-icon svg{width:13px;height:13px;opacity:.8}
 .form-grid{display:grid;gap:9px}
 .g2{grid-template-columns:1fr 1fr}
 
@@ -613,13 +617,14 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
 
       <!-- Nhân viên lập đơn -->
       <div class="section">
-        <div class="sec-title">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-          Nhân viên lập đơn
+        <div class="emp-select-row">
+          <span class="emp-select-icon" title="Nhân viên lập đơn" aria-label="Nhân viên lập đơn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          </span>
+          <select id="empSelect" onchange="selectedEmployee=this.value;localStorage.setItem('tsp_last_emp',this.value);renderPreview()">
+            <option value="">— Chọn nhân viên —</option>
+          </select>
         </div>
-        <select id="empSelect" onchange="selectedEmployee=this.value;localStorage.setItem('tsp_last_emp',this.value);renderPreview()">
-          <option value="">— Chọn nhân viên —</option>
-        </select>
       </div>
 
       <!-- Smart address parser -->
@@ -1758,7 +1763,7 @@ function selectNotice(idx) {
 let employees = [];
 let selectedEmployee = '';
 const empCode = e => String(e?.agent_code || '').trim();
-const empLabel = e => e ? e.name + (empCode(e) ? ' (' + empCode(e) + ')' : '') : '';
+const empLabel = e => e ? (empCode(e) ? empCode(e) + ' - ' : '') + e.name : '';
 
 async function loadEmployees() {
   const sb = getSb();
@@ -1774,7 +1779,7 @@ function renderEmployeeDropdown() {
   const sel = document.getElementById('empSelect');
   const cur = sel.value;
   sel.innerHTML = '<option value="">— Chọn nhân viên —</option>' +
-    employees.map(e => `<option value="${e.id}">${empLabel(e)}${e.role ? ' · ' + e.role : ''}</option>`).join('');
+    employees.map(e => `<option value="${e.id}">${empLabel(e).replace(/</g,'&lt;')}</option>`).join('');
   if (cur && employees.find(e => e.id === cur)) { sel.value = cur; }
   else {
     const lastEmp = localStorage.getItem('tsp_last_emp');
