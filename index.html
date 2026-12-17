@@ -440,7 +440,7 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
 .sku-drop{position:absolute;top:calc(100% + 3px);left:0;right:0;background:#fff;border:1.5px solid var(--green-mid);border-radius:var(--r-sm);box-shadow:var(--shadow-md);z-index:200;max-height:268px;overflow-y:auto}
 .sku-drop::-webkit-scrollbar{width:4px}.sku-drop::-webkit-scrollbar-thumb{background:var(--border);border-radius:4px}
 .sku-drop-item{display:block;padding:7px 10px;cursor:pointer;border-bottom:1px solid var(--border-light);transition:background .1s}
-.sku-drop-item:hover{background:var(--green-xlight)}
+.sku-drop-item:hover,.sku-drop-item.active{background:var(--green-xlight)}
 .sku-drop-item:last-child{border-bottom:none}
 .sku-drop-main{display:flex;align-items:baseline;gap:8px;min-width:0}
 .sku-drop-name{font-size:12.5px;font-weight:700;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -761,10 +761,10 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
         <div class="sku-box">
           <div style="flex:1">
             <input type="text" id="skuInput" placeholder="SKU, tên, hoạt chất, barcode, NSX, số đăng ký..." style="width:100%"
-              onkeydown="if(event.key==='Enter'){hideSkuDrop();searchSKU()}"
+              onkeydown="onSkuKeydown(event)"
               oninput="onSkuInput()"
               onblur="setTimeout(hideSkuDrop,200)">
-            <div id="skuDropdown" class="sku-drop" style="display:none"></div>
+            <div id="skuDropdown" class="sku-drop" role="listbox" aria-label="Kết quả tìm sản phẩm" style="display:none"></div>
           </div>
           <button class="btn btn-green" id="btnSearch" onclick="searchSKU()">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -2307,10 +2307,12 @@ function _skuNorm(s) {
     .replace(/đ/g, 'd');
 }
 const SKU_SEARCH_FIELDS = ['sku','barcode','name','description','active_ingredient','manufacturer','brand_name','country','category','registration_no','importer','product_type'];
+let skuActiveIndex = -1;
 
 function onSkuInput() {
   const raw = document.getElementById('skuInput').value.trim();
   if (!raw) { hideSkuDrop(); return; }
+  skuActiveIndex = -1;
   // Split into words so "thuoc bo" matches "Thuốc Bổ Gan"
   const words = raw.toLowerCase().split(/\s+/).filter(Boolean);
   const wordsNorm = words.map(_skuNorm);
@@ -2362,13 +2364,12 @@ function onSkuInput() {
   drop.innerHTML = matches.slice(0, 10).map(({ item }) => {
     const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
     const escAttr = s => esc(s).replace(/"/g,'&quot;').replace(/'/g,'&#39;');
-    const safeSku = String(item.sku || '').replace(/\\/g,'\\\\').replace(/'/g,"\\'");
     const name = String(item.name || '');
     const sku = String(item.sku || '');
     const ingredientRaw = String(item.active_ingredient || '').trim();
     const ingredient = esc(ingredientRaw);
     const subTitle = [sku, ingredientRaw].filter(Boolean).join(' · ');
-    return `<div class="sku-drop-item" onmousedown="selectSkuDrop('${safeSku}')">
+    return `<div class="sku-drop-item" role="option" aria-selected="false" data-sku="${escAttr(sku)}" onmousedown="event.preventDefault();selectSkuDrop(this.dataset.sku)">
       <div class="sku-drop-main">
         <span class="sku-drop-name" title="${escAttr(name)}">${esc(name)}</span>
         <span class="sku-drop-price">${fmt(item.price||0)}₫</span>
@@ -2382,14 +2383,65 @@ function onSkuInput() {
   drop.style.display = 'block';
 }
 
+function getSkuDropItems() {
+  return Array.from(document.querySelectorAll('#skuDropdown .sku-drop-item'));
+}
+
+function updateSkuActiveItem() {
+  const items = getSkuDropItems();
+  items.forEach((item, index) => {
+    const active = index === skuActiveIndex;
+    item.classList.toggle('active', active);
+    item.setAttribute('aria-selected', active ? 'true' : 'false');
+    if (active) item.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function onSkuKeydown(event) {
+  const input = document.getElementById('skuInput');
+  if (!input) return;
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    let items = getSkuDropItems();
+    if (!items.length && input.value.trim()) {
+      onSkuInput();
+      items = getSkuDropItems();
+    }
+    if (!items.length) return;
+    skuActiveIndex = event.key === 'ArrowDown'
+      ? (skuActiveIndex + 1) % items.length
+      : (skuActiveIndex - 1 + items.length) % items.length;
+    updateSkuActiveItem();
+    return;
+  }
+  if (event.key === 'Enter') {
+    const items = getSkuDropItems();
+    const drop = document.getElementById('skuDropdown');
+    if (drop?.style.display !== 'none' && skuActiveIndex >= 0 && items[skuActiveIndex]) {
+      event.preventDefault();
+      event.stopPropagation();
+      selectSkuDrop(items[skuActiveIndex].dataset.sku || '');
+      return;
+    }
+    hideSkuDrop();
+    searchSKU();
+    return;
+  }
+  if (event.key === 'Escape') hideSkuDrop();
+}
+
 function hideSkuDrop() {
   const d = document.getElementById('skuDropdown');
   if (d) d.style.display = 'none';
+  skuActiveIndex = -1;
 }
 
 function selectSkuDrop(sku) {
-  document.getElementById('skuInput').value = sku;
+  const input = document.getElementById('skuInput');
+  if (!input || !sku) return;
+  input.value = sku;
   hideSkuDrop();
+  input.focus();
   searchSKU();
 }
 
@@ -2537,7 +2589,9 @@ function addToCart() {
   _hasUnsavedChanges = true;
   renderPreview();
   document.getElementById('skuResult').classList.remove('show');
-  document.getElementById('skuInput').value = '';
+  const skuInput = document.getElementById('skuInput');
+  skuInput.value = '';
+  skuInput.focus();
   currentSKU = null;
 }
 
@@ -2727,6 +2781,13 @@ async function makeECMId() {
 }
 let _isNewOrder = true;
 let orderId = '…';
+document.addEventListener('keydown', event => {
+  if (event.key !== 'F4') return;
+  if (!document.getElementById('tabLapDon')?.classList.contains('active')) return;
+  event.preventDefault();
+  const input = document.getElementById('skuInput');
+  if (input) { input.focus(); input.select(); }
+});
 window.addEventListener('DOMContentLoaded', async()=>{ const id=await makeECMId(); if(id){ orderId=id; renderPreview(); } });
 
 async function newOrder(){
