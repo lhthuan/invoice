@@ -3121,7 +3121,7 @@ function toggleStepExpand(key, event) {
   if (event && event.target.closest('button,input,select')) return;
   const currentIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === (_currentOrderStatus.status || 'quoted'));
   const stepIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === key);
-  if (stepIdx > currentIdx && !(key === 'reconciled' && _nextxIsPaid(_nextxInfo()))) return;
+  if (stepIdx > currentIdx + 1 && !(key === 'reconciled' && _nextxIsPaid(_nextxInfo()))) return;
   if (_expandedStep !== key) _editingStep = null;
   _expandedStep = (_expandedStep === key) ? null : key;
   renderTrackCurrentOrder();
@@ -3204,10 +3204,13 @@ function renderTrackCurrentOrder() {
         const isDone = isPayment ? paymentDone : i < curIdx;
         const isCur = isPayment ? (!paymentDone && i === curIdx) : i === curIdx;
         const isPend = isPayment ? !paymentDone && i !== curIdx : i > curIdx;
-        const isExp  = !isPend && _expandedStep === s.key;
-        const dotCls = isDone?'d-done':isCur?'d-current':'d-pending';
-        const lblCls = isDone?'l-done':isCur?'l-current':'l-pending';
-        const stepCls = isCur?'s-current':isDone?'s-done':isPend?'s-locked':'';
+        const isNext = !isDone && i === curIdx + 1;
+        const canExpand = i <= curIdx + 1 || (isPayment && paymentDone);
+        const isExp  = canExpand && _expandedStep === s.key;
+        const isAction = isCur || (isNext && isExp);
+        const dotCls = isDone?'d-done':isAction?'d-current':'d-pending';
+        const lblCls = isDone?'l-done':isAction?'l-current':'l-pending';
+        const stepCls = isAction?'s-current':isDone?'s-done':isPend?'s-locked':'';
         const displayLabel = s.paymentStatus
           ? `Trạng thái thanh toán${nxTrack ? ': ' + _nextxPaymentLabel(nxTrack.paymentStatus) : ''}`
           : s.label;
@@ -3344,7 +3347,9 @@ function renderTrackCurrentOrder() {
             }
           } else {
             // Pending step: form to advance to this step
-            if (s.extra === 'pharmacy') {
+            if (nxTrack && ['shipped','delivered','reconciled'].includes(s.key)) {
+              detail = renderNextxControlledStep(s.key, nxTrack);
+            } else if (s.extra === 'pharmacy') {
               detail = `<div class="step-extra-form" onclick="event.stopPropagation()">
                 <div style="position:relative">
                   <label for="stepPharmacySearch" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0">Tìm nhà thuốc theo tên hoặc mã</label>
