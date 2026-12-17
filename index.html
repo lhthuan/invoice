@@ -797,7 +797,7 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
               <span>SL:</span>
               <input type="number" id="addQty" value="1" min="1" onkeydown="onAddQtyKeydown(event)" onfocus="this.select()">
             </div>
-            <label class="promo-toggle">
+            <label class="promo-toggle" title="Nhấn Space tại ô số lượng để bật/tắt KM">
               <input type="checkbox" id="isPromo">
               🎁 KM
             </label>
@@ -2470,6 +2470,13 @@ function onAddQtyKeydown(event) {
     const current = Math.max(1, parseInt(qty.value, 10) || 1);
     const delta = event.key === 'ArrowUp' ? 1 : -1;
     qty.value = Math.max(1, current + delta);
+    return;
+  }
+  if (event.key === ' ' || event.code === 'Space') {
+    event.preventDefault();
+    event.stopPropagation();
+    const promo = document.getElementById('isPromo');
+    if (promo) promo.checked = !promo.checked;
     return;
   }
   if (event.key === 'Enter') {
