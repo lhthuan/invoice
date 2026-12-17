@@ -945,7 +945,7 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
             <option value="pharmacy_sent">Đã lên ERP và báo nhà thuốc</option>
             <option value="shipped">Đã gọi vận đơn qua NextX</option>
             <option value="delivered">Giao hàng</option>
-            <option value="reconciled">Đối soát</option>
+            <option value="reconciled">Trạng thái thanh toán</option>
           </select>
         </div>
         <div class="track-filter-row" style="margin-top:4px">
@@ -1557,7 +1557,7 @@ CREATE POLICY "anon_select" ON branches FOR SELECT TO anon USING (true);</pre>
               <option value="pharmacy_sent">Đã lên ERP và báo nhà thuốc</option>
               <option value="shipped">Đã gọi vận đơn qua NextX</option>
               <option value="delivered">Giao hàng</option>
-              <option value="reconciled">Đối soát</option>
+              <option value="reconciled">Trạng thái thanh toán</option>
             </select>
           </div>
           <div style="margin-bottom:7px">
@@ -3104,7 +3104,7 @@ const ORDER_STATUS_FLOW = [
   { key:'pharmacy_sent', label:'Đã lên ERP và báo nhà thuốc', icon:'🏪', cls:'sb-pharmacy', extra:'pharmacy' },
   { key:'shipped',       label:'Đã gọi vận đơn qua NextX', icon:'🚚', cls:'sb-shipped',  extra:'tracking' },
   { key:'delivered',     label:'Đã giao hàng',            icon:'📦', cls:'sb-delivered' },
-  { key:'reconciled',    label:'Đã đối soát',             icon:'✔️', cls:'sb-reconciled' }
+  { key:'reconciled',    label:'Trạng thái thanh toán',   icon:'💳', cls:'sb-reconciled', paymentStatus:true }
 ];
 
 let pharmacies = [];
@@ -3121,7 +3121,7 @@ function toggleStepExpand(key, event) {
   if (event && event.target.closest('button,input,select')) return;
   const currentIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === (_currentOrderStatus.status || 'quoted'));
   const stepIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === key);
-  if (stepIdx > currentIdx) return;
+  if (stepIdx > currentIdx && !(key === 'reconciled' && _nextxIsPaid(_nextxInfo()))) return;
   if (_expandedStep !== key) _editingStep = null;
   _expandedStep = (_expandedStep === key) ? null : key;
   renderTrackCurrentOrder();
@@ -3187,21 +3187,31 @@ function renderTrackCurrentOrder() {
   const curIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === (_currentOrderStatus.status||'quoted'));
   const statusObj = ORDER_STATUS_FLOW[curIdx] || ORDER_STATUS_FLOW[0];
   const nxTrack = _nextxInfo();
+  const statusLabel = statusObj.paymentStatus
+    ? `Trạng thái thanh toán: ${_nextxPaymentLabel(nxTrack?.paymentStatus)}`
+    : statusObj.label;
   // Auto-expand current step on first render
   if (_expandedStep === null) _expandedStep = statusObj.key;
 
   el.innerHTML = `
     <div style="font-family:var(--mono);font-size:12px;font-weight:700;color:var(--green);margin-bottom:2px">${orderId}</div>
     <div style="font-size:11.5px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:6px">${(recName||'Đơn chưa đặt tên').replace(/</g,'&lt;')}</div>
-    <div style="margin-bottom:6px"><span class="sbadge ${statusObj.cls}">${statusObj.icon} ${statusObj.label}</span></div>
+    <div style="margin-bottom:6px"><span class="sbadge ${statusObj.cls}">${statusObj.icon} ${statusLabel}</span></div>
     <div class="status-steps">
       ${ORDER_STATUS_FLOW.map((s,i) => {
-        const isDone = i < curIdx, isCur = i === curIdx, isPend = i > curIdx;
+        const isPayment = !!s.paymentStatus;
+        const paymentDone = isPayment && _nextxIsPaid(nxTrack);
+        const isDone = isPayment ? paymentDone : i < curIdx;
+        const isCur = isPayment ? (!paymentDone && i === curIdx) : i === curIdx;
+        const isPend = isPayment ? !paymentDone && i !== curIdx : i > curIdx;
         const isExp  = !isPend && _expandedStep === s.key;
         const dotCls = isDone?'d-done':isCur?'d-current':'d-pending';
         const lblCls = isDone?'l-done':isCur?'l-current':'l-pending';
         const stepCls = isCur?'s-current':isDone?'s-done':isPend?'s-locked':'';
-        const nextStep = ORDER_STATUS_FLOW[i+1];
+        const displayLabel = s.paymentStatus
+          ? `Trạng thái thanh toán${nxTrack ? ': ' + _nextxPaymentLabel(nxTrack.paymentStatus) : ''}`
+          : s.label;
+        const dotText = isDone ? '✓' : s.paymentStatus ? '₫' : i + 1;
 
         // Always-visible summary line for steps with stored data
         let sub = '';
@@ -3210,9 +3220,11 @@ function renderTrackCurrentOrder() {
           if (ph) sub = `<div class="step-sub">${ph.name.replace(/</g,'&lt;')}${_currentOrderStatus.erp_code?' · NextX: '+_currentOrderStatus.erp_code:''}</div>`;
           else if (_currentOrderStatus.erp_code) sub = `<div class="step-sub">NextX: ${_currentOrderStatus.erp_code}</div>`;
         }
-        if (s.key==='shipped' && (isDone||isCur) && _currentOrderStatus.tracking_code) {
+        if (s.key==='shipped' && (isDone||isCur)) {
+          const nxParts = _nextxShipmentParts(nxTrack?.shipment);
           const sp2 = shippingProviders.find(p=>p.id===_currentOrderStatus.shipping_provider_id);
-          sub = `<div class="step-sub">${sp2?sp2.name.replace(/</g,'&lt;')+' · ':''} ${_currentOrderStatus.tracking_code}</div>`;
+          const shipmentText = nxParts.label || (_currentOrderStatus.tracking_code ? `${sp2?sp2.name.replace(/</g,'&lt;')+' · ':''}${_currentOrderStatus.tracking_code}` : '');
+          if (shipmentText) sub = `<div class="step-sub">${shipmentText}</div>`;
         }
 
         // Detail panel — only shown when expanded
@@ -3235,6 +3247,8 @@ function renderTrackCurrentOrder() {
                 </div>
                 <button id="stepPharmacyConfirmBtn" class="btn btn-green btn-sm" style="justify-content:center" onclick="advanceStatus('pharmacy_sent')" ${_currentOrderStatus.pharmacy_id?'':'disabled'}>Xác nhận đã lên ERP và báo nhà thuốc</button>
               </div>`;
+            } else if (nxTrack && ['shipped','delivered','reconciled'].includes(s.key)) {
+              detail = renderNextxControlledStep(s.key, nxTrack);
             } else if (s.extra === 'tracking') {
               detail = `<div class="step-extra-form" onclick="event.stopPropagation()">
                 <select id="stepShipper">
@@ -3257,7 +3271,9 @@ function renderTrackCurrentOrder() {
             const ts = _currentOrderStatus.status_timestamps?.[s.key];
             const tsStr = ts ? `<div style="font-size:10px;color:var(--text-3);margin-top:3px">🕐 ${fmtDateTime(new Date(ts))}</div>` : '';
             const isEditing = _editingStep === s.key;
-            if (s.key === 'pharmacy_sent') {
+            if (nxTrack && ['shipped','delivered','reconciled'].includes(s.key)) {
+              detail = renderNextxControlledStep(s.key, nxTrack);
+            } else if (s.key === 'pharmacy_sent') {
               const ph2 = pharmacies.find(p=>p.id===_currentOrderStatus.pharmacy_id);
               if (isEditing) {
                 detail = `<div class="step-extra-form" onclick="event.stopPropagation()">
@@ -3362,9 +3378,9 @@ function renderTrackCurrentOrder() {
 
         const chevron = `<span style="font-size:9px;color:var(--text-3);margin-left:auto;flex-shrink:0;opacity:.6">${isExp?'▴':'▾'}</span>`;
         return `<div class="status-step ${stepCls}" onclick="toggleStepExpand('${s.key}',event)" style="cursor:pointer">
-          <div class="step-dot ${dotCls}">${isDone?'✓':i+1}</div>
+          <div class="step-dot ${dotCls}">${dotText}</div>
           <div style="flex:1;min-width:0">
-            <div class="step-label ${lblCls}" style="display:flex;align-items:center">${s.icon} ${s.label}${chevron}</div>
+            <div class="step-label ${lblCls}" style="display:flex;align-items:center">${s.icon} ${displayLabel}${chevron}</div>
             ${sub}${detail}
           </div>
         </div>`;
@@ -3422,6 +3438,10 @@ function setPharmacyConfirmEnabled(enabled) {
 }
 
 async function advanceStatus(key) {
+  if (_nextxInfo() && ['shipped','delivered','reconciled'].includes(key)) {
+    toast('Bước này chỉ cập nhật từ trạng thái NextX. Hãy bấm "Cập nhật trạng thái đơn hàng".', 'info');
+    return;
+  }
   const currentIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === (_currentOrderStatus.status || 'quoted'));
   const targetIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === key);
   const current = ORDER_STATUS_FLOW[currentIdx] || ORDER_STATUS_FLOW[0];
@@ -3491,6 +3511,10 @@ async function advanceStatus(key) {
 }
 
 async function saveStepEdit(key) {
+  if (_nextxInfo() && ['shipped','delivered','reconciled'].includes(key)) {
+    toast('Bước này chỉ cập nhật từ trạng thái NextX.', 'info');
+    return;
+  }
   if (key === 'pharmacy_sent') {
     const pharmId = document.getElementById('editPharmacyId')?.value || '';
     _currentOrderStatus = {..._currentOrderStatus, pharmacy_id: pharmId};
@@ -3596,6 +3620,82 @@ function _nextxTimelineEvents(nx) {
   return events.map((event, index) => ({ ...event, current: index === events.length - 1 }));
 }
 
+function _nextxPaymentLabel(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return 'Chưa có dữ liệu';
+  const key = raw.toUpperCase();
+  const labels = {
+    PAID: 'Đã thanh toán', SETTLED: 'Đã thu tiền', COMPLETED: 'Đã thanh toán',
+    PARTIALLY_PAID: 'Đã thanh toán một phần', PARTIAL: 'Đã thanh toán một phần',
+    UNPAID: 'Chưa thanh toán', PENDING: 'Đang chờ thanh toán', FAILED: 'Thanh toán lỗi'
+  };
+  return labels[key] || raw;
+}
+
+function _nextxHasShipment(nx) {
+  const parts = _nextxShipmentParts(nx?.shipment);
+  const tracking = nx?.trackingCode || nx?.trackingNumber || nx?.waybillCode || nx?.waybillNumber;
+  const delivery = String(nx?.deliveryStatus || '').toUpperCase();
+  const deliveryHasStarted = delivery && !/PENDING|WAIT|DRAFT|UNASSIGNED|NOT[_ -]?ASSIGNED/.test(delivery);
+  return Boolean(parts.label || tracking || deliveryHasStarted);
+}
+
+function _nextxIsDelivered(nx) {
+  if (nx?.deliveredAt) return true;
+  const delivery = String(nx?.deliveryStatus || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+  return /DELIVER|COMPLET|SUCCESS|GIAO HANG|DA GIAO/.test(delivery);
+}
+
+function _nextxIsPaid(nx) {
+  const payment = String(nx?.paymentStatus || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+  return /^(PAID|SETTLED|COMPLETED|SUCCESS|DA THANH TOAN|DA THU TIEN)$/.test(payment) || /PAYMENT[_ -]?(PAID|COMPLETED|SETTLED)/.test(payment);
+}
+
+function _syncInvoiceProgressFromNextx(nx, checkedAt) {
+  const currentIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === (_currentOrderStatus.status || 'quoted'));
+  const pharmacyIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === 'pharmacy_sent');
+  const shippedIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === 'shipped');
+  const deliveredIdx = ORDER_STATUS_FLOW.findIndex(s => s.key === 'delivered');
+  let targetIdx = -1;
+  if (currentIdx >= pharmacyIdx && _nextxIsDelivered(nx)) targetIdx = deliveredIdx;
+  else if (currentIdx >= pharmacyIdx && _nextxHasShipment(nx)) targetIdx = shippedIdx;
+  if (targetIdx <= currentIdx) return '';
+
+  const timestamps = { ...(_currentOrderStatus.status_timestamps || {}) };
+  for (let index = currentIdx + 1; index <= targetIdx; index++) {
+    const key = ORDER_STATUS_FLOW[index]?.key;
+    if (key && !timestamps[key]) timestamps[key] = checkedAt;
+  }
+  _currentOrderStatus = { ..._currentOrderStatus, status: ORDER_STATUS_FLOW[targetIdx].key, status_timestamps: timestamps };
+  return ORDER_STATUS_FLOW[targetIdx].key;
+}
+
+function renderNextxControlledStep(key, nx) {
+  const esc = value => String(value ?? '').replace(/</g, '&lt;');
+  const parts = _nextxShipmentParts(nx.shipment);
+  const checked = nx.lastCheckedAt ? `Đã kiểm tra: ${fmtDateTime(new Date(nx.lastCheckedAt))}` : 'Chưa kiểm tra lại từ NextX';
+  if (key === 'shipped') {
+    return `<div class="step-extra-form" style="background:var(--surface-2);border-radius:6px;padding:8px;gap:3px" onclick="event.stopPropagation()">
+      <div style="font-size:11px;color:var(--text-2);font-weight:700">${_nextxHasShipment(nx) ? 'NextX đã trả thông tin vận đơn' : 'Chưa có vận đơn từ NextX'}</div>
+      ${parts.carrier ? `<div style="font-size:11px;color:var(--text-3)">Nhà vận chuyển: <strong style="color:var(--text)">${esc(parts.carrier)}</strong></div>` : ''}
+      ${parts.tracking ? `<div style="font-size:11px;color:var(--text-3)">Mã vận đơn: <strong style="color:var(--text);font-family:var(--mono)">${esc(parts.tracking)}</strong></div>` : '<div style="font-size:10px;color:var(--text-3)">Bấm cập nhật trạng thái bên dưới để lấy lại dữ liệu từ NextX.</div>'}
+      <div style="font-size:10px;color:var(--text-3)">${esc(checked)}</div>
+    </div>`;
+  }
+  if (key === 'delivered') {
+    return `<div class="step-extra-form" style="background:var(--surface-2);border-radius:6px;padding:8px;gap:3px" onclick="event.stopPropagation()">
+      <div style="font-size:11px;color:var(--text-2);font-weight:700">${_nextxIsDelivered(nx) ? 'NextX đã ghi nhận giao hàng' : 'Chưa ghi nhận giao hàng trên NextX'}</div>
+      ${nx.deliveredAt ? `<div style="font-size:10px;color:var(--text-3)">Thời điểm giao: ${esc(_nextxTimelineTime(nx.deliveredAt))}</div>` : ''}
+      <div style="font-size:10px;color:var(--text-3)">${esc(checked)}</div>
+    </div>`;
+  }
+  return `<div class="step-extra-form" style="background:var(--surface-2);border-radius:6px;padding:8px;gap:3px" onclick="event.stopPropagation()">
+    <div style="font-size:11px;color:var(--text-2);font-weight:700">Trạng thái thanh toán: ${esc(_nextxPaymentLabel(nx.paymentStatus))}</div>
+    <div style="font-size:10px;color:var(--text-3)">Thông tin lấy theo truy vấn payment của NextX.</div>
+    <div style="font-size:10px;color:var(--text-3)">${esc(checked)}</div>
+  </div>`;
+}
+
 function renderNextxTimeline(nx) {
   const esc = value => String(value ?? '').replace(/</g, '&lt;');
   const parts = _nextxShipmentParts(nx.shipment);
@@ -3642,31 +3742,41 @@ async function refreshNextxStatus() {
       return;
     }
     const checkedAt = new Date().toISOString();
+    const shipmentParts = _nextxShipmentParts(j.shipment || nx.shipment);
+    const trackingCode = shipmentParts.tracking || j.trackingCode || j.trackingNumber || j.waybillCode || j.waybillNumber || '';
+    const provider = shippingProviders.find(p => shipmentParts.carrier && String(p.name).trim().toLowerCase() === shipmentParts.carrier.trim().toLowerCase());
+    const nextxSnapshot = {
+      ...nx,
+      externalOrderId: j.externalOrderId || externalOrderId,
+      orderId: j.orderId || nx.orderId,
+      orderCode: j.orderCode || nx.orderCode,
+      status: j.status ?? nx.status,
+      paymentStatus: j.paymentStatus ?? nx.paymentStatus,
+      total: j.total ?? nx.total,
+      deliveryStatus: j.deliveryStatus ?? nx.deliveryStatus,
+      deliveredAt: j.deliveredAt ?? nx.deliveredAt,
+      shipment: j.shipment ?? nx.shipment,
+      statusHistory: j.statusHistory || j.history || j.timeline || nx.statusHistory || [],
+      updatedAt: j.updatedAt || nx.updatedAt,
+      lastCheckedAt: checkedAt,
+      statusCheckedAt: checkedAt
+    };
     _currentOrderStatus = {
       ..._currentOrderStatus,
       erp_code: j.orderCode || _currentOrderStatus.erp_code || '',
+      tracking_code: trackingCode || _currentOrderStatus.tracking_code || '',
+      shipping_provider_id: provider?.id || _currentOrderStatus.shipping_provider_id || '',
       status_timestamps: {
         ...(_currentOrderStatus.status_timestamps || {}),
-        _nextx: {
-          ...nx,
-          externalOrderId: j.externalOrderId || externalOrderId,
-          orderId: j.orderId || nx.orderId,
-          orderCode: j.orderCode || nx.orderCode,
-          status: j.status,
-          paymentStatus: j.paymentStatus,
-          total: j.total,
-          deliveryStatus: j.deliveryStatus,
-          deliveredAt: j.deliveredAt,
-          shipment: j.shipment,
-          statusHistory: j.statusHistory || j.history || j.timeline || nx.statusHistory || [],
-          updatedAt: j.updatedAt,
-          lastCheckedAt: checkedAt,
-          statusCheckedAt: checkedAt
-        }
+        _nextx: nextxSnapshot
       }
     };
+    const syncedStatus = _syncInvoiceProgressFromNextx(nextxSnapshot, checkedAt);
     const saved = await _persistOrderStatus();
-    if (saved) toast(`Đã cập nhật trạng thái NextX: ${j.status || '—'}`, 'success');
+    if (saved) {
+      await loadTrackOrders();
+      toast(`Đã cập nhật NextX${syncedStatus ? ` → ${ORDER_STATUS_FLOW.find(s => s.key === syncedStatus)?.label || syncedStatus}` : ''}`, 'success');
+    }
   } catch (e) {
     console.error('[NextX] lỗi cập nhật trạng thái', e);
     toast('Không gọi được trạng thái NextX: ' + e.message, 'error');
@@ -3804,7 +3914,8 @@ Tổng dự kiến: ${fmt(built.expected)} ₫ · ${built.payload.items.length} 
       status_timestamps: { ...(_currentOrderStatus.status_timestamps || {}), erp_sent: now,
         _nextx: { orderId: j.orderId, orderCode: j.orderCode, status: j.status, total: j.total, paymentStatus: j.paymentStatus,
                   externalOrderId: built.payload.externalOrderId,
-                  createdAt: j.createdAt, idempotentReplay: !!j.idempotentReplay, agentCode: built.agentCode,
+                  createdAt: j.createdAt, updatedAt: j.updatedAt, deliveryStatus: j.deliveryStatus, deliveredAt: j.deliveredAt, shipment: j.shipment,
+                  idempotentReplay: !!j.idempotentReplay, agentCode: built.agentCode,
                   assignmentSkipped: built.assignmentSkipped,
                   assignedTo: j.assignedTo, assignedToName: j.assignedToName, assignmentApplied: j.assignmentApplied,
                   assignmentError: j.assignmentError, assignmentErrorDetail: j.assignmentErrorDetail,
