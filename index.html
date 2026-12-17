@@ -440,7 +440,10 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
 .sku-drop{position:absolute;top:calc(100% + 3px);left:0;right:0;background:#fff;border:1.5px solid var(--green-mid);border-radius:var(--r-sm);box-shadow:var(--shadow-md);z-index:200;max-height:268px;overflow-y:auto}
 .sku-drop::-webkit-scrollbar{width:4px}.sku-drop::-webkit-scrollbar-thumb{background:var(--border);border-radius:4px}
 .sku-drop-item{display:block;padding:7px 10px;cursor:pointer;border-bottom:1px solid var(--border-light);transition:background .1s}
-.sku-drop-item:hover,.sku-drop-item.active{background:var(--green-xlight)}
+.sku-drop-item:hover{background:var(--green-xlight)}
+.sku-drop-item.active{background:var(--green);color:#fff}
+.sku-drop-item.active .sku-drop-price{color:#fff}
+.sku-drop-item.active .sku-drop-sku,.sku-drop-item.active .sku-drop-ingredient{color:rgba(255,255,255,.86)}
 .sku-drop-item:last-child{border-bottom:none}
 .sku-drop-main{display:flex;align-items:baseline;gap:8px;min-width:0}
 .sku-drop-name{font-size:12.5px;font-weight:700;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -752,11 +755,11 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
         </div>
       </div>
 
-      <!-- Tìm sản phẩm thông minh -->
+      <!-- Tìm sản phẩm (F4) -->
       <div class="section">
         <div class="sec-title">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          Tìm sản phẩm thông minh
+          Tìm sản phẩm (F4)
         </div>
         <div class="sku-box">
           <div style="flex:1">
@@ -2421,6 +2424,14 @@ function onSkuKeydown(event) {
       event.preventDefault();
       event.stopPropagation();
       selectSkuDrop(items[skuActiveIndex].dataset.sku || '');
+      return;
+    }
+    if (drop?.style.display === 'none'
+        && currentSKU
+        && document.getElementById('skuResult')?.classList.contains('show')) {
+      event.preventDefault();
+      event.stopPropagation();
+      addToCart();
       return;
     }
     hideSkuDrop();
