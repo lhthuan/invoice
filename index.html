@@ -429,12 +429,14 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
 /* SKU combo search dropdown */
 .sku-drop{position:absolute;top:calc(100% + 3px);left:0;right:0;background:#fff;border:1.5px solid var(--green-mid);border-radius:var(--r-sm);box-shadow:var(--shadow-md);z-index:200;max-height:268px;overflow-y:auto}
 .sku-drop::-webkit-scrollbar{width:4px}.sku-drop::-webkit-scrollbar-thumb{background:var(--border);border-radius:4px}
-.sku-drop-item{display:flex;align-items:center;gap:9px;padding:7px 10px;cursor:pointer;border-bottom:1px solid var(--border-light);transition:background .1s}
+.sku-drop-item{display:block;padding:7px 10px;cursor:pointer;border-bottom:1px solid var(--border-light);transition:background .1s}
 .sku-drop-item:hover{background:var(--green-xlight)}
 .sku-drop-item:last-child{border-bottom:none}
-.sku-drop-sku{font-family:var(--mono);font-size:10.5px;color:var(--text-3);flex-shrink:0;min-width:64px}
-.sku-drop-name{font-size:12.5px;font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sku-drop-main{display:flex;align-items:baseline;gap:8px;min-width:0}
+.sku-drop-name{font-size:12.5px;font-weight:700;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sku-drop-price{font-size:11.5px;color:var(--green-mid);font-family:var(--mono);flex-shrink:0;white-space:nowrap}
+.sku-drop-sku{font-family:var(--mono);font-size:10.5px;color:var(--text-3);margin-top:2px;line-height:1.2}
+.sku-drop-ingredient{font-size:10.5px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;line-height:1.2}
 
 /* ══ INVENTORY-LOOKUP BRIDGE PANEL ══ */
 .sku-inv-wrap{border-top:1px solid var(--border-light);padding:8px 10px;background:var(--surface-2)}
@@ -2294,16 +2296,14 @@ function onSkuInput() {
   drop.innerHTML = matches.map(item => {
     const esc = s => (s||'').replace(/</g,'&lt;');
     const safeSku = item.sku.replace(/'/g,"\\'").replace(/"/g,'&quot;');
-    const sub = [item.active_ingredient, item.manufacturer, item.country].filter(Boolean).map(esc).join(' · ');
+    const ingredient = esc(item.active_ingredient);
     return `<div class="sku-drop-item" onmousedown="selectSkuDrop('${safeSku}')">
-      <div style="flex:1;min-width:0">
-        <div style="display:flex;align-items:baseline;gap:7px">
-          <span class="sku-drop-sku">${esc(item.sku)}</span>
-          <span class="sku-drop-name">${esc(item.name)}</span>
-        </div>
-        ${sub ? `<div style="font-size:10.5px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px">${sub}</div>` : ''}
+      <div class="sku-drop-main">
+        <span class="sku-drop-name">${esc(item.name)}</span>
+        <span class="sku-drop-price">${fmt(item.price||0)}₫</span>
       </div>
-      <span class="sku-drop-price">${fmt(item.price||0)}₫</span>
+      <div class="sku-drop-sku">${esc(item.sku)}</div>
+      ${ingredient ? `<div class="sku-drop-ingredient">${ingredient}</div>` : ''}
     </div>`;
   }).join('');
   drop.style.display = 'block';
