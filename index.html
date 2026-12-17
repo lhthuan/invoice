@@ -3384,8 +3384,9 @@ async function advanceStatus(key) {
   const nextStep = ORDER_STATUS_FLOW[currentIdx + 1];
   const transitionKey = targetIdx === currentIdx ? nextStep?.key : key;
   if (!transitionKey) { toast('Đơn đã ở bước cuối', 'info'); return; }
-  // Bước "Đẩy sang NextX": đẩy đơn thành công mới hoàn tất bước này
-  if (current.key === 'erp_sent' && !_nextxInfo()) { await pushOrderToNextx(); return; }
+  // Tuyệt đối không ghi trạng thái bước 3 trước khi API NextX trả thành công.
+  // Điều này cũng chặn nút còn sót từ giao diện/cache cũ tự chuyển trạng thái.
+  if (transitionKey === 'erp_sent' && !_nextxInfo()) { await pushOrderToNextx(); return; }
   // Kiểm tra tồn kho trước khi chốt đơn
   if (transitionKey === 'confirmed') {
     const skusInCart = cart.filter(p => p.sku && !p.promo).map(p => p.sku);
