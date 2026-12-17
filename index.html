@@ -2880,12 +2880,12 @@ async function makeECMId() {
 let _isNewOrder = true;
 let orderId = '…';
 document.addEventListener('keydown', event => {
-  if (!document.getElementById('tabLapDon')?.classList.contains('active')) return;
   if (event.key === 'F3') {
     event.preventDefault();
     exportImage('clipboard');
     return;
   }
+  if (!document.getElementById('tabLapDon')?.classList.contains('active')) return;
   if (event.key !== 'F4') return;
   event.preventDefault();
   const input = document.getElementById('skuInput');
