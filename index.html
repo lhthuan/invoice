@@ -3196,14 +3196,14 @@ function renderTrackCurrentOrder() {
                   <label for="stepPharmacySearch" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0">Tìm nhà thuốc theo tên hoặc mã</label>
                   <input type="search" id="stepPharmacySearch" name="order_pharmacy_lookup" placeholder="Tìm nhà thuốc (tên hoặc mã)..." autocomplete="new-password" aria-label="Tìm nhà thuốc theo tên hoặc mã" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true"
                     value="${_getPharmDisplay()}"
-                    oninput="filterPharmSearch(this.value)"
+                    oninput="document.getElementById('stepPharmacyId').value='';setPharmacyConfirmEnabled(false);filterPharmSearch(this.value)"
                     onfocus="filterPharmSearch(this.value)"
                     onblur="setTimeout(()=>{const d=document.getElementById('pharmSearchDrop');if(d)d.style.display='none'},200)"
                     style="width:100%">
                   <input type="hidden" id="stepPharmacyId" value="${_currentOrderStatus.pharmacy_id||''}">
                   <div id="pharmSearchDrop" style="display:none;position:absolute;top:100%;left:0;right:0;background:#fff;border:1.5px solid var(--green-mid);border-radius:0 0 6px 6px;z-index:200;max-height:160px;overflow-y:auto;box-shadow:0 4px 12px rgba(0,0,0,.12)"></div>
                 </div>
-                <button class="btn btn-green btn-sm" style="justify-content:center" onclick="advanceStatus('pharmacy_sent')">Xác nhận đã lên ERP và báo nhà thuốc</button>
+                <button id="stepPharmacyConfirmBtn" class="btn btn-green btn-sm" style="justify-content:center" onclick="advanceStatus('pharmacy_sent')" ${_currentOrderStatus.pharmacy_id?'':'disabled'}>Xác nhận đã lên ERP và báo nhà thuốc</button>
               </div>`;
             } else if (s.extra === 'tracking') {
               detail = `<div class="step-extra-form" onclick="event.stopPropagation()">
@@ -3297,14 +3297,14 @@ function renderTrackCurrentOrder() {
                 <div style="position:relative">
                   <label for="stepPharmacySearch" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0">Tìm nhà thuốc theo tên hoặc mã</label>
                   <input type="search" id="stepPharmacySearch" name="order_pharmacy_lookup" placeholder="Tìm nhà thuốc (tên hoặc mã)..." autocomplete="new-password" aria-label="Tìm nhà thuốc theo tên hoặc mã" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true"
-                    oninput="filterPharmSearch(this.value)"
+                    oninput="document.getElementById('stepPharmacyId').value='';setPharmacyConfirmEnabled(false);filterPharmSearch(this.value)"
                     onfocus="filterPharmSearch(this.value)"
                     onblur="setTimeout(()=>{const d=document.getElementById('pharmSearchDrop');if(d)d.style.display='none'},200)"
                     style="width:100%">
                   <input type="hidden" id="stepPharmacyId" value="">
                   <div id="pharmSearchDrop" style="display:none;position:absolute;top:100%;left:0;right:0;background:#fff;border:1.5px solid var(--green-mid);border-radius:0 0 6px 6px;z-index:200;max-height:160px;overflow-y:auto;box-shadow:0 4px 12px rgba(0,0,0,.12)"></div>
                 </div>
-                <button class="btn btn-green btn-sm" style="justify-content:center" onclick="advanceStatus('pharmacy_sent')">Xác nhận đã lên ERP và báo nhà thuốc</button>
+                <button id="stepPharmacyConfirmBtn" class="btn btn-green btn-sm" style="justify-content:center" onclick="advanceStatus('pharmacy_sent')" disabled>Xác nhận đã lên ERP và báo nhà thuốc</button>
               </div>`;
             } else if (s.extra === 'tracking') {
               detail = `<div class="step-extra-form" onclick="event.stopPropagation()">
@@ -3371,6 +3371,14 @@ function selectPharm(id, code, name) {
   if (inp) inp.value = (code ? code + ' – ' : '') + name;
   if (hid) hid.value = id;
   if (drop) drop.style.display = 'none';
+  setPharmacyConfirmEnabled(Boolean(id));
+}
+
+function setPharmacyConfirmEnabled(enabled) {
+  const btn = document.getElementById('stepPharmacyConfirmBtn');
+  if (!btn) return;
+  btn.disabled = !enabled;
+  btn.title = enabled ? '' : 'Hãy chọn nhà thuốc/chi nhánh trước';
 }
 
 async function advanceStatus(key) {
@@ -3387,6 +3395,10 @@ async function advanceStatus(key) {
   // Tuyệt đối không ghi trạng thái bước 3 trước khi API NextX trả thành công.
   // Điều này cũng chặn nút còn sót từ giao diện/cache cũ tự chuyển trạng thái.
   if (transitionKey === 'erp_sent' && !_nextxInfo()) { await pushOrderToNextx(); return; }
+  if (current.key === 'pharmacy_sent' && !(document.getElementById('stepPharmacyId')?.value || _currentOrderStatus.pharmacy_id)) {
+    toast('Hãy chọn nhà thuốc/chi nhánh trước khi xác nhận bước này', 'error');
+    return;
+  }
   // Kiểm tra tồn kho trước khi chốt đơn
   if (transitionKey === 'confirmed') {
     const skusInCart = cart.filter(p => p.sku && !p.promo).map(p => p.sku);
