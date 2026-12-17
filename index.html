@@ -2459,6 +2459,33 @@ function selectSkuDrop(sku) {
 /* ══ SKU SEARCH ══ */
 let currentSKU = null;
 
+function getCatalogProduct(query) {
+  const raw = String(query || '').trim();
+  if (!raw) return null;
+  const direct = inventoryCache[raw.toLowerCase()];
+  if (direct) return direct;
+  const normalized = _skuNorm(raw);
+  return Object.values(inventoryCache).find(item =>
+    _skuNorm(item.sku) === normalized || _skuNorm(item.barcode) === normalized
+  ) || null;
+}
+
+function showCatalogFallback(query) {
+  const item = getCatalogProduct(query);
+  if (!item) return false;
+  const unit = String(item.unit || item.base_unit || 'Sp').trim() || 'Sp';
+  showSKUResult({
+    ...item,
+    sku: String(item.sku || query).trim(),
+    name: String(item.name || item.sku || query).trim(),
+    price: Number(item.price) || 0,
+    images: [],
+    features: [{ name: 'Đơn vị tính', value: unit }],
+    _catalogFallback: true
+  });
+  return true;
+}
+
 async function searchSKU() {
   const sku = document.getElementById('skuInput').value.trim();
   if (!sku) { toast('Vui lòng nhập mã SKU', 'error'); return; }
@@ -2472,14 +2499,16 @@ async function searchSKU() {
     const r = await fetch(API_URL(sku), { signal: AbortSignal.timeout(8000) });
     const j = await r.json();
     if (j && j.status && j.data) showSKUResult(j.data);
-    else toast('Không tìm thấy SKU: ' + sku, 'error');
+    else if (!showCatalogFallback(sku)) toast('Không tìm thấy SKU: ' + sku, 'error');
   } catch {
-    const url = `https://trungsoncare.com/?dispatch=api_products.detail&sku=${encodeURIComponent(sku)}`;
-    document.getElementById('apiLink').href = url;
-    document.getElementById('apiLink').textContent = url;
-    document.getElementById('jsonPasteArea').value = '';
-    document.getElementById('jsonFallback').classList.add('show');
-    toast('Lỗi kết nối — thử paste JSON thủ công', 'info');
+    if (!showCatalogFallback(sku)) {
+      const url = `https://trungsoncare.com/?dispatch=api_products.detail&sku=${encodeURIComponent(sku)}`;
+      document.getElementById('apiLink').href = url;
+      document.getElementById('apiLink').textContent = url;
+      document.getElementById('jsonPasteArea').value = '';
+      document.getElementById('jsonFallback').classList.add('show');
+      toast('Lỗi kết nối — thử paste JSON thủ công', 'info');
+    }
   } finally {
     btn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg> Tìm`;
     btn.disabled = false;
@@ -2491,7 +2520,14 @@ async function showSKUResult(d) {
   const unitF = (d.features||[]).find(f => f.name === 'Đơn vị tính');
   const packF = (d.features||[]).find(f => f.name === 'Quy cách');
   const unit  = unitF ? unitF.value : 'Sp';
-  document.getElementById('skuImg').src = d.images?.[0] ?? '';
+  const skuImg = document.getElementById('skuImg');
+  if (d._catalogFallback) {
+    skuImg.removeAttribute('src');
+    skuImg.style.display = 'none';
+  } else {
+    skuImg.style.display = '';
+    skuImg.src = d.images?.[0] ?? '';
+  }
   document.getElementById('skuName').textContent = d.name;
   document.getElementById('skuMeta').textContent = 'SKU: ' + d.sku + (packF ? ' · ' + packF.value : '');
   document.getElementById('skuPriceInput').value = d.price;
