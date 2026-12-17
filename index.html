@@ -2808,8 +2808,8 @@ function renderPreview() {
   const total = Math.max(0, sub - dd2 - dv - cpp);
   const shipEl = g('shipFee');
   let sf = parseFloat(shipEl?.value)||0;
-  // Phí ship mặc định là 18.000đ; đơn sau mọi ưu đãi dưới 300.000đ thì miễn phí ship.
-  if (cart.length && total < 300000 && sf > 0) {
+  // Phí ship mặc định là 18.000đ; đơn sau mọi ưu đãi trên 300.000đ thì miễn phí ship.
+  if (cart.length && total > 300000 && sf > 0) {
     if (shipEl) shipEl.value = 0;
     sf = 0;
     _hasUnsavedChanges = true;
