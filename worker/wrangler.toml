@@ -3,7 +3,7 @@ main = "src/index.js"
 compatibility_date = "2026-09-09"
 
 [vars]
-ALLOWED_ORIGINS = "https://invoice.trungson.me"
+ALLOWED_ORIGINS = "https://invoice.trungson.me,http://invoice.trungson.me,https://lhthuan.github.io"
 NEXTX_BRANCH_NAME = "main"
 NEXTX_AUTO_PUSH = "true"
 # Có thể ghim thẳng UUID chi nhánh để bỏ bước tra cứu: NEXTX_BRANCH_ID = "..."
