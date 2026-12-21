@@ -4060,9 +4060,8 @@ const _NEXTX_PAY = { 'Tiền mặt':'CASH', 'Chuyển khoản':'BANK_TRANSFER', 
 
 // Đơn vị tính trên báo giá có dấu ("hộp"); NextX/ERP dùng mã không dấu, viết hoa ("HOP")
 const NEXTX_ORDER_SOURCE = 'ZALO_OA';
-// Tạm bỏ qua gán nhân viên qua DMS khi API key chưa được cấp dms.orders.manage.
-// Khi đã cấp quyền, đổi thành true để Worker nhận customFields.agent_code và gán lại người phụ trách.
-const NEXTX_ASSIGN_EMPLOYEE = false;
+// Gán nhân viên trực tiếp qua Open API bằng mã hồ sơ nhân viên (assignedTo).
+const NEXTX_ASSIGN_EMPLOYEE = true;
 
 // Giữ nguyên tiếng Việt khi serialize JSON, đồng thời loại ký tự điều khiển
 // dễ làm NextX hiển thị thành ô vuông/ký tự lạ. Không strip dấu tiếng Việt.
@@ -4131,7 +4130,7 @@ function buildNextxPayload() {
   if (f.deliveryDate) payload.expectedDeliveryDate = f.deliveryDate + 'T00:00:00+07:00';
   if (discount > 0) payload.discountAmount = discount;
   if (isCod) payload.codAmount = expected;
-  if (agentCode) payload.customFields = { agent_code: agentCode }; // NextX bỏ qua nếu cửa hàng chưa tạo trường này
+  if (agentCode) payload.assignedTo = agentCode;
   return { payload, expected, agentCode, empName: emp?.name || '', assignmentSkipped: !NEXTX_ASSIGN_EMPLOYEE };
 }
 
@@ -4187,7 +4186,8 @@ Tổng dự kiến: ${fmt(built.expected)} ₫ · ${built.payload.items.length} 
                   createdAt: j.createdAt, updatedAt: j.updatedAt, deliveryStatus: j.deliveryStatus, deliveredAt: j.deliveredAt, shipment: j.shipment,
                   idempotentReplay: !!j.idempotentReplay, agentCode: built.agentCode,
                   assignmentSkipped: built.assignmentSkipped,
-                  assignedTo: j.assignedTo, assignedToName: j.assignedToName, assignmentApplied: j.assignmentApplied,
+                  assignedTo: j.assignedTo || built.agentCode, assignedToName: j.assignedToName || built.empName,
+                  assignmentApplied: j.assignmentApplied ?? !!built.agentCode,
                   assignmentError: j.assignmentError, assignmentErrorDetail: j.assignmentErrorDetail,
                   crmContactId: j.crmContactId, crmContactName: j.crmContactName, crmContactPhone: j.crmContactPhone,
                   crmContactMatch: j.crmContactMatch, crmContactCreated: !!j.crmContactCreated,
@@ -4281,6 +4281,9 @@ async function updateOrderOnNextx() {
           updatedAt: data.updatedAt || now,
           lastCheckedAt: now,
           statusCheckedAt: now,
+          assignedTo: data.assignedTo || nx.assignedTo || built.agentCode,
+          assignedToName: data.assignedToName || nx.assignedToName || built.empName,
+          assignmentApplied: data.assignmentApplied ?? nx.assignmentApplied ?? !!built.agentCode,
           priceMode
         }
       }

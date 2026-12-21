@@ -115,6 +115,7 @@ function normalizeOrderText(body) {
       if (item?.unitCode != null) item.unitCode = repairUtf8Text(item.unitCode);
     }
   }
+  if (result.assignedTo != null) result.assignedTo = repairUtf8Text(result.assignedTo).trim().toUpperCase();
   return result;
 }
 
@@ -368,6 +369,8 @@ async function finalizeOpenOrder(res, body, env, cors, extraHeaders = {}, contac
       ? json({ ...data, ...contactInfo }, res.status, { ...cors, ...extraHeaders })
       : textResponse(text, res.status, cors, extraHeaders);
 
+  // Legacy callers may still send customFields.agent_code. New callers should
+  // use the native Open API assignedTo field and do not need this fallback.
   const agentCode = body.customFields.agent_code;
   const assignment = await assignOrderEmployee(env, data, agentCode);
   if (assignment.error) {
@@ -442,18 +445,28 @@ export default {
           return new Response(text, { status: res.status, headers: { "Content-Type": "application/json; charset=utf-8", ...cors } });
         }
 
+        // Open API không luôn echo assignedTo. Đọc thêm chi tiết sales để xác nhận
+        // người phụ trách đã được gán sau khi tạo/sửa đơn bằng mã nhân viên.
+        let salesDetail = null;
+        try {
+          const salesRes = await nextxRoot(env, "GET", `/sales/orders/${encodeURIComponent(detail.orderId)}`);
+          if (salesRes.ok) salesDetail = await salesRes.json();
+        } catch {}
+        const assigned = salesDetail?.assignedTo;
+        const assignedToName = detail.assignedToName || (typeof assigned === "object" ? assigned?.name : "") || salesDetail?.assignedToName || "";
+
         // Open API trả snapshot hiện tại; nhật ký chuyển trạng thái nằm ở endpoint sales thường.
         // Gộp hai nguồn để invoice có thể hiển thị mốc DRAFT → CONFIRMED trong cùng một lần cập nhật.
         const historyRes = await nextxRoot(env, "GET", `/sales/orders/${encodeURIComponent(detail.orderId)}/status-history`);
         if (!historyRes.ok) {
-          return json({ ...detail, statusHistory: [] }, res.status, cors);
+          return json({ ...detail, assignedTo: detail.assignedTo || assigned || null, assignedToName, statusHistory: [] }, res.status, cors);
         }
         let statusHistory = [];
         try {
           const history = await historyRes.json();
           statusHistory = Array.isArray(history) ? history : [];
         } catch {}
-        return json({ ...detail, statusHistory }, res.status, cors);
+        return json({ ...detail, assignedTo: detail.assignedTo || assigned || null, assignedToName, statusHistory }, res.status, cors);
       }
 
       if (req.method === "PUT" && one) {
