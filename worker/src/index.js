@@ -435,6 +435,17 @@ export default {
         return new Response(await res.text(), { status: res.status, headers: { "Content-Type": "application/json; charset=utf-8", ...cors } });
       }
 
+      if (req.method === "GET" && url.pathname === "/address-codes/provinces") {
+        const res = await nextx(env, "GET", "/address-codes/provinces");
+        return new Response(await res.text(), { status: res.status, headers: { "Content-Type": "application/json; charset=utf-8", ...cors } });
+      }
+
+      const wards = url.pathname.match(/^\/address-codes\/provinces\/([^/]{1,10})\/wards$/);
+      if (req.method === "GET" && wards) {
+        const res = await nextx(env, "GET", `/address-codes/provinces/${encodeURIComponent(decodeURIComponent(wards[1]))}/wards`);
+        return new Response(await res.text(), { status: res.status, headers: { "Content-Type": "application/json; charset=utf-8", ...cors } });
+      }
+
       const one = url.pathname.match(/^\/orders\/([^/]{1,100})$/);
       if (req.method === "GET" && one) {
         const res = await nextx(env, "GET", `/orders/${encodeURIComponent(decodeURIComponent(one[1]))}`);

@@ -2240,10 +2240,14 @@ async function fetchAddressConverted(query, apiKey) {
     const data = await r.json();
     if (data.status && data.status !== 'OK') return { ok: false, err: 'api_' + data.status };
     // API returns { status, results: [{ formatted_address, ... }] }
-    const result = data.results?.[0]?.formatted_address
+    const place = data.results?.[0] || {};
+    const components = Array.isArray(place.address_components) ? place.address_components : [];
+    const provinceName = components.find(c => c.types?.includes('administrative_area_level_1'))?.long_name || '';
+    const wardName = components.find(c => c.types?.includes('locality'))?.long_name || '';
+    const result = place.formatted_address
       || (typeof data.result === 'string' ? data.result : null)
       || data.result?.formatted_address || data.formatted_address || null;
-    return result ? { ok: true, result } : { ok: false, err: 'no_result' };
+    return result ? { ok: true, result, provinceName, wardName } : { ok: false, err: 'no_result' };
   } catch (e) {
     const isTimeout = e.name === 'TimeoutError' || e.name === 'AbortError';
     return { ok: false, err: isTimeout ? 'timeout' : 'network' };
@@ -4062,6 +4066,7 @@ const _NEXTX_PAY = { 'Tiền mặt':'CASH', 'Chuyển khoản':'BANK_TRANSFER', 
 const NEXTX_ORDER_SOURCE = 'ZALO_OA';
 // Gán nhân viên trực tiếp qua Open API bằng mã hồ sơ nhân viên (assignedTo).
 const NEXTX_ASSIGN_EMPLOYEE = true;
+const _nextxAddressCache = { provinces: null, wards: new Map() };
 
 // Giữ nguyên tiếng Việt khi serialize JSON, đồng thời loại ký tự điều khiển
 // dễ làm NextX hiển thị thành ô vuông/ký tự lạ. Không strip dấu tiếng Việt.
@@ -4086,7 +4091,64 @@ function _nextxUnitCode(u) {
   return _nextxText(u).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
 }
 
-function buildNextxPayload() {
+function _nextxAddressNameKey(value) {
+  return _nextxText(value)
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/^(thanh pho|tinh|tp\.?|phuong|xa|dac khu)\s+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function _nextxFindAddressCode(items, name) {
+  const wanted = _nextxAddressNameKey(name);
+  if (!wanted || !Array.isArray(items)) return null;
+  return items.find(item => {
+    const names = [item?.name, item?.nameEn].filter(Boolean).map(_nextxAddressNameKey);
+    return names.includes(wanted) || names.some(candidate => candidate && (candidate.endsWith(wanted) || wanted.endsWith(candidate)));
+  }) || null;
+}
+
+async function _nextxAddressApi(path) {
+  try {
+    const res = await fetch(NEXTX_PROXY_URL.replace(/\/$/, '') + path, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data) ? data : null;
+  } catch { return null; }
+}
+
+async function _resolveNextxAddress(address) {
+  const fallback = { address: _nextxText(address).slice(0, 500), provinceCode: '', wardCode: '' };
+  if (!fallback.address) return fallback;
+  try {
+    const { trackasiaKey } = getConfig();
+    const converted = await fetchAddressConverted(fallback.address, trackasiaKey || TRACKASIA_KEY);
+    if (!converted.ok) return fallback;
+    const result = _nextxText(converted.result || fallback.address).slice(0, 500);
+    const provinceName = converted.provinceName || '';
+    const wardName = converted.wardName || '';
+    if (!provinceName) return { ...fallback, address: result };
+
+    if (!_nextxAddressCache.provinces) {
+      _nextxAddressCache.provinces = await _nextxAddressApi('/address-codes/provinces');
+    }
+    const province = _nextxFindAddressCode(_nextxAddressCache.provinces, provinceName);
+    if (!province?.code) return { ...fallback, address: result };
+
+    let wards = _nextxAddressCache.wards.get(province.code);
+    if (!wards) {
+      wards = await _nextxAddressApi('/address-codes/provinces/' + encodeURIComponent(province.code) + '/wards');
+      if (wards) _nextxAddressCache.wards.set(province.code, wards);
+    }
+    const ward = _nextxFindAddressCode(wards, wardName);
+    return { address: result, provinceCode: province.code, wardCode: ward?.code || '' };
+  } catch {
+    return fallback;
+  }
+}
+
+async function buildNextxPayload() {
   const snap = getSnapshot(), f = snap.form;
   const noSku = snap.cart.filter(p => !(p.sku||'').trim());
   if (noSku.length) return { error: 'Có dòng chưa có mã SKU, không đẩy được: ' + noSku.map(p => p.name || '(không tên)').join(', ') };
@@ -4096,6 +4158,7 @@ function buildNextxPayload() {
   const fullName = _nextxText(f.senderName || f.receiverName || '') || 'Khách lẻ';
   const deliveryAddress = _nextxText(f.address || '').slice(0, 500);
   if (snap.selectedNotice === 1 && !deliveryAddress) return { error: 'Đơn giao tận nơi chưa có địa chỉ giao hàng' };
+  const addressInfo = await _resolveNextxAddress(deliveryAddress);
   const sub = snap.cart.reduce((s,p) => s + (p.promo ? 0 : p.price*p.qty), 0);
   const discount = Math.min(sub, (f.discountDirect||0) + (f.discountVoucher||0) + (f.carePointPay||0));
   const expected = Math.max(0, sub - discount);
@@ -4123,13 +4186,15 @@ function buildNextxPayload() {
     notes: _nextxText(noteParts.join(' | ')).slice(0, 2000),
     deliveryName: _nextxText(f.receiverName || fullName).slice(0, 200),
     deliveryPhone: _nextxPhone(f.receiverPhone || phone),
-    deliveryAddressLine: deliveryAddress,
+    deliveryAddressLine: addressInfo.address || deliveryAddress,
     orderDate: snap.createdAt
   };
   // NextX có field riêng cho ngày giao; ghi vào notes chỉ là thông tin phụ.
   if (f.deliveryDate) payload.expectedDeliveryDate = f.deliveryDate + 'T00:00:00+07:00';
   if (discount > 0) payload.discountAmount = discount;
   if (isCod) payload.codAmount = expected;
+  if (addressInfo.provinceCode) payload.deliveryProvinceCode = addressInfo.provinceCode;
+  if (addressInfo.wardCode) payload.deliveryWardCode = addressInfo.wardCode;
   if (agentCode) payload.assignedTo = agentCode;
   return { payload, expected, agentCode, empName: emp?.name || '', assignmentSkipped: !NEXTX_ASSIGN_EMPLOYEE };
 }
@@ -4139,7 +4204,7 @@ async function pushOrderToNextx() {
   if (_nextxInfo()) { toast('Đơn này đã đẩy sang NextX rồi', 'info'); return; }
   if (_hasUnsavedChanges || !_orderSavedAt) { toast('Hãy lưu đơn trước khi đẩy sang NextX', 'error'); return; }
   if (!NEXTX_PROXY_URL) { toast('Chưa cấu hình địa chỉ proxy NextX', 'error'); return; }
-  const built = buildNextxPayload();
+  const built = await buildNextxPayload();
   if (built.error) { toast(built.error, 'error'); return; }
   if (NEXTX_ASSIGN_EMPLOYEE && !built.agentCode && !confirm(`Nhân viên lập đơn${built.empName ? ' (' + built.empName + ')' : ''} chưa có Mã Agent.\nVẫn đẩy đơn sang NextX?`)) return;
   if (!confirm(`Đẩy đơn ${orderId} sang NextX?
@@ -4220,7 +4285,7 @@ async function updateOrderOnNextx() {
   if (_hasUnsavedChanges || !_orderSavedAt) { toast('Hãy lưu thay đổi trên Invoice trước khi đẩy update đơn', 'error'); return; }
   if (!NEXTX_PROXY_URL) { toast('Chưa cấu hình địa chỉ proxy NextX', 'error'); return; }
 
-  const built = buildNextxPayload();
+  const built = await buildNextxPayload();
   if (built.error) { toast(built.error, 'error'); return; }
   const externalOrderId = nx.externalOrderId || built.payload.externalOrderId || orderId;
   if (!confirm(`Đẩy update đơn ${orderId} lên NextX?\nTổng dự kiến: ${fmt(built.expected)} ₫ · ${built.payload.items.length} dòng hàng`)) return;
