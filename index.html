@@ -1016,6 +1016,10 @@ table.qt tbody tr:hover .qt-del-btn{opacity:1}
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
           Tra tồn kho
         </button>
+        <button class="btn btn-outline btn-sm" id="btnDuplicate" onclick="duplicateOrder()" style="display:none" title="Sao chép toàn bộ đơn này sang một đơn mới (khách mua lại)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 014-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg>
+          Mua lại đơn
+        </button>
         <button class="btn btn-outline btn-sm" onclick="clearCart()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6M14 11v6M9 6V4h6v2"/></svg>
           Xoá giỏ hàng
@@ -2800,6 +2804,8 @@ function renderPreview() {
   g('prodCountChip').textContent = cart.length + ' sản phẩm';
   const btnCopySku = g('btnCopySku');
   if (btnCopySku) btnCopySku.style.display = cart.some(p=>p.sku) ? '' : 'none';
+  const btnDuplicate = g('btnDuplicate');
+  if (btnDuplicate) btnDuplicate.style.display = cart.length ? '' : 'none';
   const btnCheckInv = g('btnCheckInv');
   if (btnCheckInv) btnCheckInv.style.display = cart.some(p=>p.sku&&!p.promo) ? '' : 'none';
   const badge = document.getElementById('mobProdBadge');
@@ -2919,6 +2925,22 @@ async function newOrder(){
   renderPreview(); renderTrackCurrentOrder();
   setTimeout(()=>{ const ta=document.getElementById('customerRaw'); if(ta){ta.focus();ta.select();} },100);
   const newId=await makeECMId(); if(!newId) return; orderId=newId; renderPreview(); toast('Đơn mới: '+orderId,'success');
+}
+
+// Sao chép toàn bộ đơn hiện tại sang đơn mới (khách mua lại): giữ giỏ hàng + thông tin, cấp mã mới, reset trạng thái.
+async function duplicateOrder(){
+  if(!cart.length) return;
+  if(!confirm('Sao chép toàn bộ đơn này sang một đơn mới?')) return;
+  const newId = await makeECMId(); if(!newId) return;
+  orderId = newId; _isNewOrder = true;
+  _orderCreatedAt = new Date().toISOString(); _orderSavedAt = '';
+  _expandedStep = null; _editingStep = null;
+  _currentOrderStatus = {status:'quoted',erp_code:'',pharmacy_id:'',tracking_code:'',shipping_provider_id:'',status_timestamps:{}};
+  const dd = document.getElementById('deliveryDate');
+  if (dd) dd.value = new Date(Date.now()+2*86400000).toISOString().split('T')[0];
+  _hasUnsavedChanges = true;
+  updateUnsavedBadge(); renderPreview(); renderTrackCurrentOrder();
+  toast('Đã sao chép sang đơn mới: '+orderId+' (chưa lưu)','success');
 }
 
 /* ══ SAVE / LOAD ══ */
