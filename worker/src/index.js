@@ -211,6 +211,25 @@ function contactResult(contact, customer, created = false) {
   };
 }
 
+function contactAddressFields(deliveryAddress, addressMeta = {}) {
+  const fields = {};
+  if (deliveryAddress) fields.address = repairUtf8Text(deliveryAddress).slice(0, 500);
+  if (addressMeta.deliveryProvince) fields.city = repairUtf8Text(addressMeta.deliveryProvince).slice(0, 200);
+  if (addressMeta.deliveryWard) fields.ward = repairUtf8Text(addressMeta.deliveryWard).slice(0, 200);
+  if (addressMeta.deliveryProvinceCode) fields.provinceCode = String(addressMeta.deliveryProvinceCode).trim();
+  if (addressMeta.deliveryWardCode) fields.wardCode = String(addressMeta.deliveryWardCode).trim();
+  return fields;
+}
+
+async function updateContactAddress(env, contact, fields) {
+  if (!contact?.id || !Object.keys(fields).length) return { updated: false };
+  const res = await nextxRoot(env, "PUT", `/crm/contacts/${encodeURIComponent(contact.id)}`, fields);
+  const result = await readJsonResponse(res);
+  if (!res.ok) return { updated: false, error: `CRM_CONTACT_ADDRESS_HTTP_${res.status}`, detail: result.data?.title || result.data?.detail || result.text.slice(0, 300) };
+  const updated = contactFromResponse(result.data) || result.data;
+  return { updated: true, contact: updated?.id ? updated : contact };
+}
+
 async function lookupContactByPhone(env, customer) {
   const phone = normalizePhone(customer?.phone);
   const query = new URLSearchParams({ q: phone, pageNumber: "1", pageSize: "100" });
@@ -232,7 +251,7 @@ async function lookupContactByPhone(env, customer) {
   return { contact: matches[0] || null };
 }
 
-async function syncCustomerContact(env, customer, deliveryAddress) {
+async function syncCustomerContact(env, customer, deliveryAddress, addressMeta = {}) {
   const fullName = repairUtf8Text(customer?.fullName || "Khách lẻ").trim() || "Khách lẻ";
   const phone = normalizePhone(customer?.phone);
   if (!phone) return { error: "CRM_CONTACT_PHONE_REQUIRED", detail: "Đơn phải có SĐT để tra/tạo contact CRM" };
@@ -242,17 +261,30 @@ async function syncCustomerContact(env, customer, deliveryAddress) {
     phone,
     email: repairUtf8Text(customer?.email || "").trim(),
   };
+  const addressFields = contactAddressFields(deliveryAddress, addressMeta);
   const cacheKey = phone;
   const cached = contactCache.get(cacheKey);
   if (cached && Date.now() - cached.at < CONTACT_TTL_MS) {
-    return { info: contactResult(cached.contact, customerData, cached.created) };
+    let contact = cached.contact;
+    let addressUpdated = false;
+    if (Object.keys(addressFields).length) {
+      const updated = await updateContactAddress(env, contact, addressFields);
+      if (updated.updated) {
+        contact = updated.contact;
+        addressUpdated = true;
+        contactCache.set(cacheKey, { at: Date.now(), contact, created: false });
+      }
+    }
+    return { info: { ...contactResult(contact, customerData, cached.created), crmContactAddressUpdated: addressUpdated } };
   }
 
   let found = await lookupContactByPhone(env, customerData);
   if (found.error) return found;
   if (found.contact) {
-    const info = contactResult(found.contact, customerData);
-    contactCache.set(cacheKey, { at: Date.now(), contact: found.contact, created: false });
+    const updated = await updateContactAddress(env, found.contact, addressFields);
+    const contact = updated.updated ? updated.contact : found.contact;
+    const info = { ...contactResult(contact, customerData), crmContactAddressUpdated: updated.updated };
+    contactCache.set(cacheKey, { at: Date.now(), contact, created: false });
     return { info };
   }
 
@@ -262,7 +294,7 @@ async function syncCustomerContact(env, customer, deliveryAddress) {
     phone: customerData.phone,
   };
   if (customerData.email) createBody.email = customerData.email;
-  if (deliveryAddress) createBody.address = repairUtf8Text(deliveryAddress).slice(0, 500);
+  Object.assign(createBody, addressFields);
 
   const createRes = await nextxRoot(env, "POST", "/crm/contacts", createBody);
   const createResponse = await readJsonResponse(createRes);
@@ -385,6 +417,115 @@ async function assignOrderEmployee(env, order, agentCode) {
   return { assigned: true, employee };
 }
 
+function assignmentRef(value) {
+  if (typeof value === "string") return { id: value, name: "" };
+  if (!value || typeof value !== "object") return null;
+  const id = value.id || value.userId || value.assignedTo;
+  if (!id) return null;
+  return { id: String(id), name: value.name || value.fullName || value.displayName || "" };
+}
+
+async function readOrderAssignmentState(env, orderId) {
+  if (!orderId) return { ok: false, error: "ORDER_ID_MISSING" };
+  try {
+    const res = await nextxDms(env, "GET", `/orders/${encodeURIComponent(orderId)}`);
+    const result = await readJsonResponse(res);
+    if (!res.ok) return { ok: false, error: `ORDER_ASSIGN_LOOKUP_HTTP_${res.status}`, detail: result.data?.title || result.data?.detail || result.text.slice(0, 300) };
+    const data = result.data;
+    const ref = assignmentRef(data?.assignedTo);
+    return { ok: true, assignment: ref ? { ...ref, name: ref.name || data?.assignedToName || "" } : null };
+  } catch {
+    return { ok: false, error: "ORDER_ASSIGN_LOOKUP_FAILED", detail: "Không truy vấn được người phụ trách hiện tại trên NextX" };
+  }
+}
+
+async function readOrderAssignment(env, orderId) {
+  const result = await readOrderAssignmentState(env, orderId);
+  return result.ok ? result.assignment : null;
+}
+
+async function readExistingAssignment(env, orderId) {
+  if (!orderId) return { ok: false, error: "ORDER_ID_MISSING" };
+  try {
+    const salesRes = await nextxRoot(env, "GET", `/sales/orders/${encodeURIComponent(orderId)}`);
+    if (salesRes.ok) {
+      const data = await salesRes.json();
+      const ref = assignmentRef(data?.assignedTo);
+      if (ref) return { ok: true, assignment: { ...ref, name: ref.name || data?.assignedToName || "" } };
+      return { ok: true, assignment: null };
+    }
+  } catch {}
+  return readOrderAssignmentState(env, orderId);
+}
+
+async function setOrderAssignment(env, orderId, userId) {
+  if (!orderId || !userId) return { ok: false, error: "ORDER_ASSIGNMENT_INPUT_MISSING" };
+  const res = await nextxDms(env, "PUT", `/orders/${encodeURIComponent(orderId)}`, { assignedTo: userId });
+  const result = await readJsonResponse(res);
+  return res.ok
+    ? { ok: true }
+    : {
+        ok: false,
+        error: `ORDER_ASSIGN_HTTP_${res.status}`,
+        detail: result.data?.title || result.data?.detail || result.text.slice(0, 300),
+      };
+}
+
+async function finalizeOpenOrderUpdate(res, env, cors, extraHeaders = {}, previousAssignment = null, recoveryAgentCode = "") {
+  const { text, data } = await readJsonResponse(res);
+  if (!res.ok || !data || typeof data !== "object")
+    return textResponse(text, res.status, cors, extraHeaders);
+  if (!previousAssignment?.id && recoveryAgentCode) {
+    const assignment = await assignOrderEmployee(env, data, recoveryAgentCode);
+    if (assignment.error) {
+      return json({
+        ...data,
+        assignmentPreserved: false,
+        assignmentError: assignment.error,
+        assignmentErrorDetail: assignment.detail || `Không khôi phục được mã nhân viên ${recoveryAgentCode}`,
+      }, res.status, { ...cors, ...extraHeaders });
+    }
+    return json({
+      ...data,
+      assignedTo: assignment.employee.id,
+      assignedToName: assignment.employee.fullName,
+      assignmentPreserved: true,
+    }, res.status, { ...cors, ...extraHeaders });
+  }
+  if (!previousAssignment?.id) return json(data, res.status, { ...cors, ...extraHeaders });
+
+  // NextX có thể làm rơi assignee khi chạy luồng mở lại → sửa → xác nhận.
+  // Khôi phục đúng người đang phụ trách trước đó, không dùng nhân viên từ Invoice.
+  const orderId = data.orderId;
+  if (!orderId) {
+    return json({
+      ...data,
+      assignedTo: previousAssignment.id,
+      assignedToName: previousAssignment.name,
+      assignmentPreserved: false,
+      assignmentError: "ORDER_ID_MISSING",
+      assignmentErrorDetail: "Không lấy được mã nội bộ đơn để giữ người phụ trách NextX",
+    }, res.status, { ...cors, ...extraHeaders });
+  }
+  const restore = await setOrderAssignment(env, orderId, previousAssignment.id);
+  if (!restore.ok) {
+    return json({
+      ...data,
+      assignedTo: previousAssignment.id,
+      assignedToName: previousAssignment.name,
+      assignmentPreserved: false,
+      assignmentError: restore.error,
+      assignmentErrorDetail: restore.detail,
+    }, res.status, { ...cors, ...extraHeaders });
+  }
+  return json({
+    ...data,
+    assignedTo: previousAssignment.id,
+    assignedToName: previousAssignment.name,
+    assignmentPreserved: true,
+  }, res.status, { ...cors, ...extraHeaders });
+}
+
 async function finalizeOpenOrder(res, body, env, cors, extraHeaders = {}, contactInfo = null) {
   const { text, data } = await readJsonResponse(res);
   if (!res.ok || !body.customFields?.agent_code || !data || typeof data !== "object")
@@ -486,8 +627,13 @@ export default {
           const salesRes = await nextxRoot(env, "GET", `/sales/orders/${encodeURIComponent(detail.orderId)}`);
           if (salesRes.ok) salesDetail = await salesRes.json();
         } catch {}
-        const assigned = salesDetail?.assignedTo;
-        const assignedToName = detail.assignedToName || (typeof assigned === "object" ? assigned?.name : "") || salesDetail?.assignedToName || "";
+        const dmsAssignment = await readOrderAssignment(env, detail.orderId);
+        const assigned = salesDetail?.assignedTo || dmsAssignment?.id;
+        const assignedToName = detail.assignedToName
+          || (typeof assigned === "object" ? assigned?.name : "")
+          || salesDetail?.assignedToName
+          || dmsAssignment?.name
+          || "";
 
         // Open API trả snapshot hiện tại; nhật ký chuyển trạng thái nằm ở endpoint sales thường.
         // Gộp hai nguồn để invoice có thể hiển thị mốc DRAFT → CONFIRMED trong cùng một lần cập nhật.
@@ -511,7 +657,7 @@ export default {
           return json({ error: "BAD_ORDER" }, 400, cors);
 
         body = normalizeOrderText(body);
-        const contact = await syncCustomerContact(env, body.customer, body.deliveryAddressLine);
+        const contact = await syncCustomerContact(env, body.customer, body.deliveryAddressLine, body);
         if (contact.error) {
           const status = contact.error === "CRM_CONTACT_PHONE_AMBIGUOUS" ? 409 : 502;
           return json({
@@ -522,16 +668,54 @@ export default {
           }, status, cors);
         }
 
+        const recoveryAgentCode = String(body.customFields?.agent_code || "").trim().toUpperCase();
         const updateBody = openOrderUpdateBody(body);
+        let previousAssignment = null;
+        let currentOrderId = "";
+        let assignmentState = { ok: true, assignment: null };
+        try {
+          const currentRes = await nextx(env, "GET", `/orders/${encodeURIComponent(externalOrderId)}`);
+          if (currentRes.ok) {
+            const current = await currentRes.json();
+            currentOrderId = current?.orderId || "";
+            assignmentState = await readExistingAssignment(env, currentOrderId);
+            previousAssignment = assignmentState.assignment;
+          }
+        } catch {}
+        if (!assignmentState.ok && !recoveryAgentCode) {
+          return json({
+            error: "ASSIGNEE_LOOKUP_REQUIRED",
+            detail: "Không xác minh được nhân viên hiện tại trên NextX nên chưa cập nhật để tránh làm mất phân công.",
+            assignmentError: assignmentState.error,
+            assignmentErrorDetail: assignmentState.detail,
+            requiredScope: "dms.orders.view",
+          }, 409, cors);
+        }
+        if (previousAssignment?.id && currentOrderId) {
+          // Kiểm tra quyền giữ assignee trước khi NextX chạy luồng mở lại → sửa.
+          // Nếu không có dms.orders.manage thì chặn từ đầu để không làm mất NV.
+          const assignmentGuard = await setOrderAssignment(env, currentOrderId, previousAssignment.id);
+          if (!assignmentGuard.ok) {
+            return json({
+              error: "ASSIGNEE_PRESERVE_REQUIRED",
+              detail: "Đơn đang có nhân viên phụ trách nhưng API key chưa có quyền giữ nhân viên khi update.",
+              assignmentError: assignmentGuard.error,
+              assignmentErrorDetail: assignmentGuard.detail,
+              crmContactAddressUpdated: contact.info?.crmContactAddressUpdated || false,
+              requiredScope: "dms.orders.manage",
+            }, 409, cors);
+          }
+        }
         const res = await nextx(env, "PUT", `/orders/${encodeURIComponent(externalOrderId)}`, updateBody);
-        if (res.ok || !hasExplicitPrices(updateBody)) return forwardUpstream(res, cors);
+        if (res.ok || !hasExplicitPrices(updateBody))
+          return finalizeOpenOrderUpdate(res, env, cors, {}, previousAssignment, recoveryAgentCode);
 
         const firstText = await res.text();
         let firstProblem = null;
         try { firstProblem = JSON.parse(firstText); } catch {}
         if (isPriceOverrideForbidden(res.status, firstProblem) && !hasFreeItems(updateBody)) {
           const catalogRes = await nextx(env, "PUT", `/orders/${encodeURIComponent(externalOrderId)}`, withoutPrices(updateBody));
-          if (catalogRes.ok) return forwardUpstream(catalogRes, cors, { [PRICE_MODE_HEADER]: "catalog" });
+          if (catalogRes.ok) return finalizeOpenOrderUpdate(catalogRes, env, cors, { [PRICE_MODE_HEADER]: "catalog" }, previousAssignment, recoveryAgentCode);
           return forwardUpstream(catalogRes, cors);
         }
         return new Response(firstText, { status: res.status, headers: { "Content-Type": "application/json; charset=utf-8", ...cors } });
@@ -546,7 +730,7 @@ export default {
         if (branch.error) return json({ error: branch.error, available: branch.available }, 502, cors);
         body.branchId = branch.id; // chi nhánh do proxy quyết định, bỏ qua giá trị client gửi
         body = normalizeOrderText(body);
-        const contact = await syncCustomerContact(env, body.customer, body.deliveryAddressLine);
+        const contact = await syncCustomerContact(env, body.customer, body.deliveryAddressLine, body);
         if (contact.error) {
           const status = contact.error === "CRM_CONTACT_PHONE_AMBIGUOUS" ? 409 : 502;
           return json({

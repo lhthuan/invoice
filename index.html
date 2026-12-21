@@ -4327,6 +4327,10 @@ async function updateOrderOnNextx() {
         ? 'NextX chưa cấp quyền ghi đè giá cho API key.'
         : errorCode === 'ORDER_UPDATE_FORBIDDEN'
           ? 'NextX đã khóa sửa đơn ở giai đoạn hiện tại (thường do có vận đơn hoặc đã thu tiền).'
+        : errorCode === 'ASSIGNEE_PRESERVE_REQUIRED'
+          ? 'API key NextX chưa có quyền dms.orders.manage để giữ nhân viên hiện tại; đơn chưa bị cập nhật.'
+        : errorCode === 'ASSIGNEE_LOOKUP_REQUIRED'
+          ? 'Không xác minh được nhân viên hiện tại trên NextX; đơn chưa bị cập nhật để tránh mất phân công.'
           : (j?.errors ? Object.values(j.errors).flat().join('; ') : (j?.detail || j?.title || j?.error || ('HTTP ' + res.status)));
       toast('NextX từ chối cập nhật: ' + why + (j?.errorCode ? ' (' + j.errorCode + ')' : ''), 'error');
       return;
@@ -4359,6 +4363,9 @@ async function updateOrderOnNextx() {
           assignedTo: data.assignedTo || nx.assignedTo,
           assignedToName: data.assignedToName || nx.assignedToName,
           assignmentApplied: data.assignmentApplied ?? nx.assignmentApplied,
+          assignmentPreserved: data.assignmentPreserved ?? nx.assignmentPreserved,
+          assignmentError: data.assignmentError || nx.assignmentError,
+          assignmentErrorDetail: data.assignmentErrorDetail || nx.assignmentErrorDetail,
           priceMode
         }
       }
@@ -4367,7 +4374,10 @@ async function updateOrderOnNextx() {
     await _persistOrderStatus();
     await loadTrackOrders();
     const diff = Number(data.total) && Number(data.total) !== built.expected ? ` (NextX tính ${fmt(data.total)} ₫, app ${fmt(built.expected)} ₫ — kiểm tra lại)` : '';
-    toast(`Đã cập nhật đơn NextX${data.orderCode ? ': ' + data.orderCode : ''}${diff}`, diff ? 'info' : 'success');
+    const assignmentWarning = data.assignmentPreserved === false
+      ? ` — cảnh báo: chưa giữ được nhân viên${data.assignmentErrorDetail ? ': ' + data.assignmentErrorDetail : ''}`
+      : '';
+    toast(`Đã cập nhật đơn NextX${data.orderCode ? ': ' + data.orderCode : ''}${diff}${assignmentWarning}`, diff || assignmentWarning ? 'info' : 'success');
   } catch (e) {
     console.error('[NextX] lỗi cập nhật đơn', e);
     toast('Không gọi được cập nhật NextX: ' + e.message, 'error');
