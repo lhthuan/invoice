@@ -4142,7 +4142,13 @@ async function _resolveNextxAddress(address) {
       if (wards) _nextxAddressCache.wards.set(province.code, wards);
     }
     const ward = _nextxFindAddressCode(wards, wardName);
-    return { address: result, provinceCode: province.code, wardCode: ward?.code || '' };
+    return {
+      address: result,
+      provinceCode: province.code,
+      wardCode: ward?.code || '',
+      provinceName: province.name || province.nameEn || provinceName,
+      wardName: ward?.name || ward?.nameEn || wardName,
+    };
   } catch {
     return fallback;
   }
@@ -4195,6 +4201,8 @@ async function buildNextxPayload() {
   if (isCod) payload.codAmount = expected;
   if (addressInfo.provinceCode) payload.deliveryProvinceCode = addressInfo.provinceCode;
   if (addressInfo.wardCode) payload.deliveryWardCode = addressInfo.wardCode;
+  if (addressInfo.provinceName) payload.deliveryProvince = addressInfo.provinceName;
+  if (addressInfo.wardName) payload.deliveryWard = addressInfo.wardName;
   if (agentCode) payload.assignedTo = agentCode;
   return { payload, expected, agentCode, empName: emp?.name || '', assignmentSkipped: !NEXTX_ASSIGN_EMPLOYEE };
 }
@@ -4288,7 +4296,9 @@ async function updateOrderOnNextx() {
   const built = await buildNextxPayload();
   if (built.error) { toast(built.error, 'error'); return; }
   const externalOrderId = nx.externalOrderId || built.payload.externalOrderId || orderId;
-  if (!confirm(`Đẩy update đơn ${orderId} lên NextX?\nTổng dự kiến: ${fmt(built.expected)} ₫ · ${built.payload.items.length} dòng hàng`)) return;
+  const updatePayload = { ...built.payload };
+  delete updatePayload.assignedTo;
+  if (!confirm(`Đẩy update đơn ${orderId} lên NextX?\nTổng dự kiến: ${fmt(built.expected)} ₫ · ${updatePayload.items.length} dòng hàng`)) return;
 
   _nextxBusy = true; renderTrackCurrentOrder();
   try {
@@ -4303,7 +4313,7 @@ async function updateOrderOnNextx() {
     const res = await fetch(NEXTX_PROXY_URL.replace(/\/$/, '') + '/orders/' + encodeURIComponent(externalOrderId), {
       method: 'PUT',
       headers,
-      body: JSON.stringify(built.payload)
+      body: JSON.stringify(updatePayload)
     });
     const text = await res.text();
     let j = null; try { j = JSON.parse(text); } catch {}
@@ -4346,9 +4356,9 @@ async function updateOrderOnNextx() {
           updatedAt: data.updatedAt || now,
           lastCheckedAt: now,
           statusCheckedAt: now,
-          assignedTo: data.assignedTo || nx.assignedTo || built.agentCode,
-          assignedToName: data.assignedToName || nx.assignedToName || built.empName,
-          assignmentApplied: data.assignmentApplied ?? nx.assignmentApplied ?? !!built.agentCode,
+          assignedTo: data.assignedTo || nx.assignedTo,
+          assignedToName: data.assignedToName || nx.assignedToName,
+          assignmentApplied: data.assignmentApplied ?? nx.assignmentApplied,
           priceMode
         }
       }

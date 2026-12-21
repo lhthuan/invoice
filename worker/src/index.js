@@ -54,6 +54,29 @@ function withoutPrices(body) {
   };
 }
 
+// UpdateOpenApiOrderRequest không nhận customer/externalOrderId/assignedTo;
+// giữ allowlist để các trường nội bộ của invoice không bị gửi nhầm sang NextX.
+function openOrderUpdateBody(body) {
+  const allowed = [
+    "items",
+    "discountAmount",
+    "shippingFee",
+    "shippingDiscount",
+    "codAmount",
+    "notes",
+    "deliveryName",
+    "deliveryPhone",
+    "deliveryAddressLine",
+    "deliveryProvince",
+    "deliveryWard",
+    "deliveryProvinceCode",
+    "deliveryWardCode",
+    "customFields",
+    "source",
+  ];
+  return Object.fromEntries(allowed.filter((key) => body[key] !== undefined).map((key) => [key, body[key]]));
+}
+
 // Một số dữ liệu cũ có thể đã bị decode UTF-8 thành Windows-1252 trước khi
 // tới proxy (ví dụ "Nguyá»…n"). Chỉ sửa khi điểm mojibake giảm, tránh đụng
 // vào tiếng Việt hợp lệ hoặc các mã SKU/ID.
@@ -487,7 +510,6 @@ export default {
         if (!body || !Array.isArray(body.items) || !body.items.length)
           return json({ error: "BAD_ORDER" }, 400, cors);
 
-        body.externalOrderId = externalOrderId;
         body = normalizeOrderText(body);
         const contact = await syncCustomerContact(env, body.customer, body.deliveryAddressLine);
         if (contact.error) {
@@ -500,14 +522,15 @@ export default {
           }, status, cors);
         }
 
-        const res = await nextx(env, "PUT", `/orders/${encodeURIComponent(externalOrderId)}`, body);
-        if (res.ok || !hasExplicitPrices(body)) return forwardUpstream(res, cors);
+        const updateBody = openOrderUpdateBody(body);
+        const res = await nextx(env, "PUT", `/orders/${encodeURIComponent(externalOrderId)}`, updateBody);
+        if (res.ok || !hasExplicitPrices(updateBody)) return forwardUpstream(res, cors);
 
         const firstText = await res.text();
         let firstProblem = null;
         try { firstProblem = JSON.parse(firstText); } catch {}
-        if (isPriceOverrideForbidden(res.status, firstProblem) && !hasFreeItems(body)) {
-          const catalogRes = await nextx(env, "PUT", `/orders/${encodeURIComponent(externalOrderId)}`, withoutPrices(body));
+        if (isPriceOverrideForbidden(res.status, firstProblem) && !hasFreeItems(updateBody)) {
+          const catalogRes = await nextx(env, "PUT", `/orders/${encodeURIComponent(externalOrderId)}`, withoutPrices(updateBody));
           if (catalogRes.ok) return forwardUpstream(catalogRes, cors, { [PRICE_MODE_HEADER]: "catalog" });
           return forwardUpstream(catalogRes, cors);
         }
