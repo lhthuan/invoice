@@ -4219,7 +4219,8 @@ async function buildNextxPayload() {
   };
   // NextX có field riêng cho ngày giao; ghi vào notes chỉ là thông tin phụ.
   if (f.deliveryDate) payload.expectedDeliveryDate = f.deliveryDate + 'T00:00:00+07:00';
-  if (discount > 0) payload.discountAmount = discount;
+  // Giá trên web đã gồm VAT và giảm giá trừ trên tổng đã gồm VAT → NextX phải ở chế độ "Giảm giá sau VAT".
+  if (discount > 0) { payload.discountAmount = discount; payload.discountAfterVat = true; }
   if (isCod) payload.codAmount = expected;
   if (addressInfo.provinceCode) payload.deliveryProvinceCode = addressInfo.provinceCode;
   if (addressInfo.wardCode) payload.deliveryWardCode = addressInfo.wardCode;
